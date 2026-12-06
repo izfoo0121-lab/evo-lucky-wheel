@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+    <title>Lucky Spin & Rewards</title>
+    <link rel="stylesheet" href="/css/app.css" />
+    <!-- Optional Telegram Mini App SDK (safe no-op in normal mobile/desktop browsers) -->
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  </head>
+  <body>
+    <div id="toast" class="toast hidden"></div>
+
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-badge">MVP</span>
+          <span>Spin &amp; Rewards</span>
+        </div>
+        <div class="row">
+          <span id="ticketBadge" class="pill">Tickets: <strong id="ticketCount">1</strong></span>
+          <button id="authActionBtn" class="btn btn-ghost" style="padding: 6px 12px; font-size: 12px">
+            Sign In
+          </button>
+        </div>
+      </header>
+
+      <div id="refBanner" class="card hidden" style="padding: 10px 14px; background: rgba(16, 185, 129, 0.12)">
+        <div class="row" style="justify-content: space-between">
+          <span style="font-size: 13px">Invited by code: <strong id="refBannerCode"></strong></span>
+          <span class="badge badge-issued">Attribution Active</span>
+        </div>
+      </div>
+
+      <!-- TAB 1: WHEEL -->
+      <section id="view-wheel" class="view">
+        <div class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 6px">
+            <h2 style="margin: 0">Lucky Wheel</h2>
+            <span id="guestTrialPill" class="badge badge-pending">Free Trial Spin Ready</span>
+          </div>
+          <p class="muted" style="margin: 0 0 8px">
+            Spin first to reveal your in-store discount voucher, then verify via SMS or Telegram to claim your QR code.
+          </p>
+
+          <div class="wheel-stage">
+            <div class="wheel-pointer"></div>
+            <canvas id="wheelCanvas" width="580" height="580"></canvas>
+          </div>
+
+          <button id="spinBtn" class="btn btn-primary btn-block" style="margin-top: 10px; font-size: 16px">
+            Spin Now
+          </button>
+        </div>
+
+        <div id="pendingClaimCard" class="card hidden" style="border-color: rgba(251, 191, 36, 0.5)">
+          <h3>Reward Reserved! Verify to Claim</h3>
+          <p class="muted" id="pendingClaimText"></p>
+          <button id="claimVerifyBtn" class="btn btn-primary btn-block">
+            Verify Phone / Telegram to Claim
+          </button>
+        </div>
+
+        <div class="card">
+          <h3>How Rewards Work</h3>
+          <div class="muted stack" style="gap: 6px">
+            <div>1. Spin the wheel &amp; win an offline store voucher.</div>
+            <div>2. Show the voucher QR code to an in-store Agent at checkout.</div>
+            <div>3. Share your invite link — you earn commission only after your friend's voucher is redeemed in-store.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: COUPONS -->
+      <section id="view-coupons" class="view hidden">
+        <div class="card">
+          <div class="row" style="justify-content: space-between">
+            <h2 style="margin: 0">My Store Vouchers</h2>
+            <button id="refreshCouponsBtn" class="btn btn-ghost" style="padding: 6px 10px; font-size: 12px">
+              Refresh
+            </button>
+          </div>
+          <p class="muted" style="margin-top: 6px">
+            Present this QR code to the store Agent to redeem your discount.
+          </p>
+          <div id="couponsList" class="stack" style="margin-top: 12px"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: TASKS -->
+      <section id="view-tasks" class="view hidden">
+        <div class="card">
+          <h2>Earn More Spin Tickets</h2>
+          <div class="stack">
+            <div class="list-item">
+              <div>
+                <strong>Daily Check-in</strong>
+                <div class="muted" id="checkinStatusText">Sign in to view streak</div>
+              </div>
+              <button id="checkinBtn" class="btn btn-primary">Check In (+1)</button>
+            </div>
+
+            <div class="list-item">
+              <div>
+                <strong>Share Invite Link</strong>
+                <div class="muted" id="shareStatusText">2 unique clicks today = +1 ticket</div>
+              </div>
+              <button id="copyShareBtn" class="btn btn-ghost">Copy Link</button>
+            </div>
+
+            <div class="list-item" style="flex-direction: column; align-items: stretch">
+              <div class="row" style="justify-content: space-between">
+                <div>
+                  <strong>Bind TG + Join Official Channel</strong>
+                  <div class="muted" id="tgTaskStatusText">Verified channel members get +2 tickets</div>
+                </div>
+                <span id="tgTaskBadge" class="badge badge-pending">Pending</span>
+              </div>
+              <div class="row" style="margin-top: 6px; flex-wrap: wrap">
+                <button id="bindTgBtn" class="btn btn-tg" style="flex: 1">Bind Telegram</button>
+                <a id="joinChannelLink" href="#" target="_blank" class="btn btn-ghost" style="flex: 1; text-decoration: none">
+                  Open Channel
+                </a>
+                <button id="verifyChannelBtn" class="btn btn-emerald" style="flex: 1">
+                  Verify (+2)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: WALLET & REFERRALS -->
+      <section id="view-wallet" class="view hidden">
+        <div class="card">
+          <h2>Commission Wallet</h2>
+          <div class="stat-grid" style="margin-bottom: 12px">
+            <div class="stat-box">
+              <div class="stat-val" id="walletPending">$0.00</div>
+              <div class="stat-label">Pending</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val" style="color: #34d399" id="walletAvailable">$0.00</div>
+              <div class="stat-label">Available</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val" id="walletWithdrawn">$0.00</div>
+              <div class="stat-label">Withdrawn</div>
+            </div>
+          </div>
+          <div class="row" style="justify-content: space-between; margin-bottom: 10px">
+            <span class="muted">Invited: <strong id="statInvited">0</strong></span>
+            <span class="muted">Redeemed in-store: <strong id="statRedeemed">0</strong></span>
+          </div>
+          <div class="stack">
+            <div class="row">
+              <input id="withdrawAmount" class="input" type="number" min="5" step="0.01" placeholder="Amount USD (min $5)" />
+              <select id="withdrawChannel" class="select" style="max-width: 135px">
+                <option value="USDT_TRC20">USDT TRC20</option>
+                <option value="BANK_CARD">Bank</option>
+                <option value="PAYPAL">PayPal</option>
+              </select>
+            </div>
+            <input id="withdrawAccount" class="input" placeholder="Payout wallet address or account" />
+            <button id="withdrawBtn" class="btn btn-emerald btn-block">Request Withdrawal</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Commission &amp; Ledger History</h3>
+          <div id="ledgerList" class="stack"></div>
+        </div>
+
+        <div class="card" style="text-align: center">
+          <a href="/agent.html" class="muted" style="text-decoration: underline">
+            Store Staff? Open Agent Scan &amp; Redemption Console
+          </a>
+        </div>
+      </section>
+    </div>
+
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="wheel">Wheel</button>
+      <button class="tab-btn" data-tab="coupons">Coupons</button>
+      <button class="tab-btn" data-tab="tasks">Tasks</button>
+      <button class="tab-btn" data-tab="wallet">Wallet</button>
+    </nav>
+
+    <!-- AUTH MODAL -->
+    <div id="authModal" class="modal-backdrop hidden">
+      <div class="modal-box">
+        <div class="row" style="justify-content: space-between; margin-bottom: 12px">
+          <h3 style="margin: 0">Verify &amp; Sign In</h3>
+          <button id="closeAuthModalBtn" class="btn btn-ghost" style="padding: 4px 10px">✕</button>
+        </div>
+
+        <div class="stack">
+          <label class="muted">Phone Number (SMS OTP, E.164 format)</label>
+          <input id="otpPhoneInput" class="input" placeholder="+14155550199" value="+14155550199" />
+
+          <div id="turnstileBox" class="pill" style="justify-content: space-between; border-radius: 10px">
+            <span class="muted">Turnstile Anti-Bot</span>
+            <span id="turnstileStatus" class="badge badge-issued">Ready</span>
+          </div>
+
+          <div class="row">
+            <button id="sendOtpBtn" class="btn btn-ghost" style="flex: 1">Send OTP</button>
+            <input id="otpCodeInput" class="input" style="flex: 1" placeholder="6-digit code" />
+          </div>
+          <div id="mockOtpHint" class="muted hidden" style="color: #fbbf24"></div>
+
+          <button id="verifyOtpBtn" class="btn btn-primary btn-block">Verify SMS &amp; Continue</button>
+
+          <hr style="border: none; border-top: 1px solid var(--border); width: 100%; margin: 6px 0" />
+
+          <div id="tgLoginSection" class="stack">
+            <div class="muted" style="text-align: center">Or 1-Click Telegram Login (No email needed)</div>
+            <div id="tgWidgetContainer" style="display: flex; justify-content: center"></div>
+            <button id="mockTgLoginBtn" class="btn btn-tg btn-block hidden">
+              Local Mock Telegram 1-Click Login
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>

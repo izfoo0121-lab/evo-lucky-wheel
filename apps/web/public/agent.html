@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agent Scan &amp; Redemption Console</title>
+    <link rel="stylesheet" href="/css/app.css" />
+  </head>
+  <body>
+    <div id="toast" class="toast hidden"></div>
+
+    <div class="agent-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-badge" style="background: linear-gradient(135deg, #34d399, #059669)">AGENT</span>
+          <span>Offline Store Redemption Console</span>
+        </div>
+        <div class="row">
+          <a href="/" class="btn btn-ghost" style="padding: 6px 10px; font-size: 12px; text-decoration: none">
+            C-End H5
+          </a>
+          <button id="agentLogoutBtn" class="btn btn-ghost hidden" style="padding: 6px 10px; font-size: 12px">
+            Sign Out
+          </button>
+        </div>
+      </header>
+
+      <!-- AGENT LOGIN CARD -->
+      <section id="agentLoginCard" class="card">
+        <h2>Agent Sign In</h2>
+        <p class="muted">
+          Only authenticated store Agents can scan vouchers, input deal amounts, and trigger referral commissions.
+          Local seed demo: <code>AGENT01</code> / PIN <code>888888</code>
+        </p>
+        <div class="stack" style="margin-top: 12px">
+          <input id="agentCodeInput" class="input" placeholder="Agent Code (e.g. AGENT01)" value="AGENT01" />
+          <input id="agentPinInput" class="input" type="password" placeholder="PIN (e.g. 888888)" value="888888" />
+          <button id="agentLoginBtn" class="btn btn-emerald btn-block">Sign In to Console</button>
+        </div>
+      </section>
+
+      <!-- AGENT CONSOLE WORKSPACE -->
+      <section id="agentWorkspace" class="hidden">
+        <div class="card" style="background: rgba(16, 185, 129, 0.08)">
+          <div class="row" style="justify-content: space-between">
+            <div>
+              <strong id="agentStoreName">Store</strong>
+              <div class="muted" id="agentIdentity">Agent</div>
+            </div>
+            <span class="badge badge-issued">POS Active</span>
+          </div>
+        </div>
+
+        <!-- QR SCANNER & MANUAL LOOKUP -->
+        <div class="card">
+          <h2>1. Scan or Enter Customer Voucher</h2>
+          <div class="stack">
+            <div class="row">
+              <button id="startScanBtn" class="btn btn-primary" style="flex: 1">Start Camera QR Scan</button>
+              <button id="stopScanBtn" class="btn btn-ghost hidden" style="flex: 1">Stop Camera</button>
+            </div>
+            <video id="qrVideo" class="qr-video hidden" playsinline muted></video>
+            <div id="scannerHint" class="muted" style="font-size: 12px"></div>
+
+            <div class="row">
+              <input id="couponCodeInput" class="input" placeholder="Coupon Code (e.g. TG-XXXX-XXXX)" />
+              <button id="lookupCouponBtn" class="btn btn-ghost">Lookup</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- COUPON PREVIEW & DEAL AMOUNT ENTRY -->
+        <div id="couponDetailCard" class="card hidden">
+          <div class="row" style="justify-content: space-between; margin-bottom: 10px">
+            <h2 style="margin: 0">2. Verify &amp; Enter Deal Amount</h2>
+            <span id="detailStatusBadge" class="badge"></span>
+          </div>
+
+          <div class="stack" style="margin-bottom: 14px; font-size: 14px">
+            <div>Voucher: <strong id="detailTitle"></strong> (<code id="detailCode"></code>)</div>
+            <div class="muted" id="detailCustomer"></div>
+            <div class="muted" id="detailRules"></div>
+          </div>
+
+          <div id="redeemForm" class="stack">
+            <label class="muted">Actual Store Deal Amount (USD)</label>
+            <input id="dealAmountInput" class="input" type="number" min="1" step="0.01" placeholder="e.g. 85.00" />
+            <div id="discountPreview" class="pill" style="justify-content: space-between; border-radius: 10px">
+              <span class="muted">Estimated Net Payable</span>
+              <strong id="netPayableText">-</strong>
+            </div>
+            <input id="redeemNotesInput" class="input" placeholder="Receipt / Order ID (optional)" />
+            <button id="confirmRedeemBtn" class="btn btn-emerald btn-block" style="font-size: 15px">
+              Confirm Offline Redemption
+            </button>
+          </div>
+        </div>
+
+        <!-- RECEIPT RESULT -->
+        <div id="redeemReceiptCard" class="card hidden" style="border-color: rgba(52, 211, 153, 0.55)">
+          <h3>Redemption Confirmed</h3>
+          <div id="redeemReceiptBody" class="stack" style="font-size: 13px"></div>
+        </div>
+
+        <!-- RECENT REDEMPTIONS -->
+        <div class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 8px">
+            <h3 style="margin: 0">Recent Store Redemptions</h3>
+            <button id="refreshRedemptionsBtn" class="btn btn-ghost" style="padding: 5px 10px; font-size: 12px">
+              Refresh
+            </button>
+          </div>
+          <div id="recentRedemptionsList" class="stack"></div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/js/agent.js"></script>
+  </body>
+</html>

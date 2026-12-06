@@ -1,0 +1,19 @@
+{
+  "name": "tg-growth-mvp",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/worker",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "db:migrate:local": "npm --workspace=apps/worker run db:migrate:local",
+    "db:seed:local": "npm --workspace=apps/worker run db:seed:local",
+    "db:reset:local": "npm --workspace=apps/worker run db:reset:local",
+    "dev:worker": "npm --workspace=apps/worker run dev",
+    "dev:web": "npm --workspace=apps/web run dev",
+    "test": "npm --workspace=apps/worker run test",
+    "typecheck": "npm --workspace=apps/worker run typecheck"
+  }
+}

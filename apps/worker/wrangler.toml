@@ -1,0 +1,28 @@
+name = "tg-growth-worker"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+APP_ENV = "local"
+SMS_PROVIDER = "mock"
+ALLOW_MOCK_OTP = "true"
+MOCK_OTP_CODE = "123456"
+TURNSTILE_MODE = "mock"
+TG_API_MODE = "mock"
+TG_BOT_USERNAME = "YourGrowthBot"
+TG_CHANNEL_ID = "@your_official_channel"
+TG_CHANNEL_URL = "https://t.me/your_official_channel"
+WEBAPP_PUBLIC_URL = "http://127.0.0.1:8788"
+CORS_ORIGIN = "*"
+COMMISSION_SETTLE_DELAY_HOURS = "0"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tg_growth_db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# Scheduled job to settle matured pending commissions & expire stale guest holds
+[triggers]
+crons = ["0 * * * *"]
