@@ -5,6 +5,8 @@ let session = 0;
 let selected = null;
 let offset = 0;
 let detailRequest = 0;
+let loginBusy = false;
+let accessSelected = null, accessSequence = 0, accessSaving = false, grantsSequence = 0, grantOffset = 0;
 const limit = 25;
 function status(message, error = false) { $('status').textContent = message; $('status').classList.toggle('error', error); }
 function request(path = '', options = {}) { return apiRequest(`/api/admin/salesmen${path}`, { ...options, headers: { 'X-Admin-Key': adminKey } }); }
@@ -23,9 +25,12 @@ function logout() {
   adminKey = ''; session++; detailRequest++; selected = null;
   $('adminKey').value = ''; $('dashboard').hidden = true; $('loginPanel').hidden = false;
   $('salesRows').replaceChildren(); $('detailRows').replaceChildren(); $('detailsPanel').hidden = true;
-  $('createForm').reset(); status('已退出。');
+  $('createForm').reset(); accessSelected = null; accessSequence++; grantsSequence++; accessSaving = false; $('accessPanel').hidden = true; $('accessForm').reset(); $('allGrantRows').replaceChildren(); $('grantsSummary').textContent = ''; $('grantPageLabel').textContent = ''; status('已退出。');
 }
 function renderSales(data) {
+  const filter = $('grantFilter').value; $('grantFilter').replaceChildren();
+  for (const item of [{ id: '', name: '全部业务员' }, ...data.salesmen]) { const option = document.createElement('option'); option.value = item.id; option.textContent = item.name; $('grantFilter').append(option); }
+  $('grantFilter').value = filter;
   $('totalVerified').textContent = String(data.totalVerified);
   $('salesCount').textContent = String(data.salesmen.length);
   $('salesRows').replaceChildren(); $('emptySales').hidden = data.salesmen.length !== 0;
@@ -44,7 +49,7 @@ function renderSales(data) {
       await request(`/${encodeURIComponent(salesman.id)}`, { method: 'PUT', body: { isActive: !salesman.isActive } });
       if (generation !== session) return;
       await loadSales();
-    }), button('查看明细', () => loadDetails(salesman, 0)));
+    }), button('查看明细', () => loadDetails(salesman, 0)), button('登录与发券额度', () => loadAccess(salesman)));
     $('salesRows').append(row);
   }
 }
@@ -72,13 +77,16 @@ async function loadDetails(salesman, nextOffset) {
 }
 $('loginForm').addEventListener('submit', (event) => {
   event.preventDefault();
+  if (loginBusy) return;
+  loginBusy = true;
   session++;
   action(event.submitter, async () => {
     const generation = session;
     adminKey = $('adminKey').value.trim(); $('adminKey').value = '';
-    try { await loadSales(); } catch (error) { adminKey = ''; throw error; }
+    try { await loadSales(); } catch (error) { if (generation === session) adminKey = ''; throw error; }
+    finally { loginBusy = false; }
     if (generation !== session) return;
-    $('loginPanel').hidden = true; $('dashboard').hidden = false;
+    $('loginPanel').hidden = true; $('dashboard').hidden = false; await loadGrants(0);
   });
 });
 $('createForm').addEventListener('submit', (event) => {
@@ -98,8 +106,65 @@ $('closeDetailsBtn').addEventListener('click', () => { detailRequest++; selected
 // Paging manages disabled states itself; prevent overlapping loads with both controls.
 for (const [id, delta] of [['previousBtn', -limit], ['nextBtn', limit]]) {
   $(id).addEventListener('click', async () => {
+    const generation = session;
     try { if (selected) await loadDetails(selected, Math.max(0, offset + delta)); }
-    catch (error) { if (error.status === 401 || error.status === 403) logout(); status(error.message, true); $('detailsSummary').textContent = '加载失败，请重新打开明细。'; }
+    catch (error) { if (generation !== session) return; if (error.status === 401 || error.status === 403) logout(); status(error.message, true); $('detailsSummary').textContent = '加载失败，请重新打开明细。'; }
   });
 }
 window.addEventListener('pagehide', logout);
+
+async function loadAccess(salesman) {
+  if (accessSaving) { status('正在保存，请稍候。'); return; }
+  const generation = session, sequence = ++accessSequence;
+  accessSelected = salesman; $('accessPanel').hidden = false; $('accessForm').hidden = true; $('salesPassword').value = '';
+  $('accessTitle').textContent = `${salesman.name} · 登录与发券额度`; $('accessSummary').textContent = '正在加载…';
+  const data = await request(`/${encodeURIComponent(salesman.id)}/access`);
+  if (generation !== session || sequence !== accessSequence) return;
+  showAccess(data.salesman);
+}
+function showAccess(salesman) {
+  $('accessForm').hidden = false; $('dailyLimit').value = salesman.dailyLimit; $('totalLimit').value = salesman.totalLimit;
+  $('salesPassword').required = !salesman.passwordConfigured;
+  const accessStatus = salesman.passwordConfigured
+    ? salesman.loginEnabled ? '已开通登录' : '已设置密码 · 账号已停用，可仅修改额度'
+    : '未设置密码，请首次开通';
+  $('accessSummary').textContent = `${accessStatus} · 今日已发 ${salesman.dailyUsed} · 累计已发 ${salesman.totalUsed}`;
+}
+$('accessForm').addEventListener('submit', event => {
+  event.preventDefault(); if (!accessSelected || accessSaving) return;
+  const target = accessSelected, generation = session, sequence = accessSequence; accessSaving = true;
+  const password = $('salesPassword').value; $('salesPassword').value = '';
+  action(event.submitter, async () => {
+    try {
+      const data = await request(`/${encodeURIComponent(target.id)}/access`, { method: 'PUT', body: { dailyLimit: Number($('dailyLimit').value), totalLimit: Number($('totalLimit').value), ...(password ? { password } : {}) } });
+      if (generation !== session || sequence !== accessSequence) return;
+      showAccess(data.salesman); status(`已保存 ${target.name} 的登录权限和发券额度。`);
+    } finally { if (generation === session) accessSaving = false; }
+  });
+});
+$('closeAccessBtn').addEventListener('click', () => { accessSequence++; accessSelected = null; $('salesPassword').value = ''; $('accessPanel').hidden = true; });
+async function loadGrants(nextOffset = 0) {
+  const generation = session, sequence = ++grantsSequence;
+  grantOffset = nextOffset; $('grantPreviousBtn').disabled = true; $('grantNextBtn').disabled = true;
+  $('grantsSummary').textContent = '正在加载发券记录…'; $('allGrantRows').replaceChildren();
+  try {
+    const filter = $('grantFilter').value;
+    const data = await apiRequest(`/api/admin/ticket-grants?limit=${limit}&offset=${nextOffset}${filter ? `&salesmanId=${encodeURIComponent(filter)}` : ''}`, { headers: { 'X-Admin-Key': adminKey } });
+    if (generation !== session || sequence !== grantsSequence) return;
+    for (const grant of data.grants) {
+      const row = document.createElement('tr'); cell(row, formatDateTime(grant.createdAt)); cell(row, `${grant.salesmanName} / ${grant.salesmanCode}`); cell(row, `${grant.memberCode} / ${grant.maskedPhone}`); cell(row, `${grant.saleReference} / ${grant.purchaseQuantity} 件`); cell(row, `${grant.tickets} 次 / ${grant.reconciliationStatus === 'PENDING' ? '待核对' : grant.reconciliationStatus}`); $('allGrantRows').append(row);
+    }
+    $('grantsSummary').textContent = data.total ? `共 ${data.total} 笔发券记录。` : '暂无发券记录。';
+    $('grantPreviousBtn').disabled = nextOffset === 0; $('grantNextBtn').disabled = nextOffset + limit >= data.total;
+    $('grantPageLabel').textContent = `第 ${Math.floor(nextOffset / limit) + 1} / ${Math.max(1, Math.ceil(data.total / limit))} 页`;
+  } catch (error) {
+    if (generation !== session || sequence !== grantsSequence) return;
+    if (error.status === 401 || error.status === 403) logout();
+    else $('grantsSummary').textContent = '发券记录加载失败，请点击刷新重试。';
+    status(error.message, true);
+  }
+}
+$('grantFilter').addEventListener('change', () => loadGrants(0));
+$('refreshGrantsBtn').addEventListener('click', () => loadGrants(0));
+$('grantPreviousBtn').addEventListener('click', () => loadGrants(Math.max(0, grantOffset - limit)));
+$('grantNextBtn').addEventListener('click', () => loadGrants(grantOffset + limit));

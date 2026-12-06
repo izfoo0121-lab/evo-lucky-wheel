@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+
+// Execute the actual admin page module against its form controls; network handlers are not invoked.
+const source = (await readFile(new URL('../../web/public/js/admin.js', import.meta.url), 'utf8')).replace(/^import[^\n]*\n/, '');
+function form() {
+  const controls = new Map<string, any>();
+  const get = (id: string) => {
+    if (!controls.has(id)) controls.set(id, { value: '', hidden: false, required: false, textContent: '', addEventListener() {} });
+    return controls.get(id);
+  };
+  const render = runInNewContext(source + '\nshowAccess;', {
+    document: { getElementById: get }, window: { addEventListener() {} },
+  });
+  return { get, render };
+}
+
+test('disabled configured salesman can edit quota without a password or first-time setup prompt', () => {
+  const f = form();
+  f.render({ passwordConfigured: true, loginEnabled: false, dailyLimit: 3, totalLimit: 8, dailyUsed: 1, totalUsed: 2 });
+  assert.equal(f.get('salesPassword').required, false);
+  assert.match(f.get('accessSummary').textContent, /已设置密码/);
+  assert.match(f.get('accessSummary').textContent, /停用/);
+  assert.doesNotMatch(f.get('accessSummary').textContent, /未设置密码/);
+  assert.equal(f.get('dailyLimit').value, 3);
+});
+
+test('switching access forms keeps first-time password required and configured password optional', () => {
+  const f = form();
+  for (const passwordConfigured of [true, false, true]) {
+    f.render({ passwordConfigured, loginEnabled: passwordConfigured, dailyLimit: 0, totalLimit: 0, dailyUsed: 0, totalUsed: 0 });
+    assert.equal(f.get('salesPassword').required, !passwordConfigured);
+  }
+});

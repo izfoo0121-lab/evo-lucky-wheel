@@ -1,3 +1,4 @@
+import { getAccess, presentAccess, updateAccess, listGrants } from '../services/ticket-grants.service.ts';
 import { AppError } from '../db/helpers.ts';
 import { createSalesman, listAcquisitions, listSalesmen, updateSalesman } from '../services/salesman.service.ts';
 import { Hono } from 'hono';
@@ -31,3 +32,7 @@ async function readObject(req: { json: () => Promise<unknown> }): Promise<Record
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AppError(400, 'INVALID_BODY', 'A JSON object is required');
   return body as Record<string, unknown>;
 }
+
+adminRoutes.get('/salesmen/:id/access', async c => c.json({salesman:presentAccess(await getAccess(c.env,c.req.param('id')))}));
+adminRoutes.put('/salesmen/:id/access', async c => c.json(await updateAccess(c.env,c.req.param('id'),await readObject(c.req))));
+adminRoutes.get('/ticket-grants', async c => c.json(await listGrants(c.env,c.req.query('salesmanId'),c.req.query('limit'),c.req.query('offset'))));

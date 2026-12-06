@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { AppError } from './db/helpers.ts';
 import type { AppContextEnv } from './middleware/auth.ts';
+import { salesmanRoutes } from './routes/salesman.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { agentRoutes } from './routes/agent.ts';
 import { authRoutes } from './routes/auth.ts';
@@ -72,6 +73,7 @@ app.route('/api/tasks', taskRoutes);
 app.route('/api/wallet', walletRoutes);
 app.route('/api/agent', agentRoutes);
 app.route('/api/admin', adminRoutes);
+app.route('/api/salesman', salesmanRoutes);
 app.route('/webhook/telegram', telegramWebhookRoutes);
 
 export default {

@@ -6,6 +6,8 @@ import type { Env } from '../types.ts';
 export type AppContextEnv = {
   Bindings: Env;
   Variables: {
+    salesmanId: string;
+    salesmanVersion: number;
     userId: string;
     agentId: string;
     agentCode: string;

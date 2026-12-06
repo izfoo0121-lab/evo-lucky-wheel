@@ -114,7 +114,8 @@ export interface AgentRow {
 
 export interface JwtClaims {
   sub: string;
-  role: 'user' | 'agent';
+  role: 'user' | 'agent' | 'salesman';
+  salesmanVersion?: number;
   iat: number;
   exp: number;
   agentCode?: string;

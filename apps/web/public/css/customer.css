@@ -1,0 +1,24 @@
+.shell { padding-bottom: 28px; }
+.member-code { display: inline-block; font-family: monospace; font-size: 24px; letter-spacing: 2px; user-select: all; }
+[hidden] { display: none !important; }
+h1 { font-size: 20px; margin: 0 0 10px; }
+.topbar, .wheel-heading { flex-wrap: wrap; }
+.topbar .btn { font-size: 13px; padding: 10px 12px; }
+.wheel-heading { justify-content: space-between; }
+.wheel-heading h1 { font-size: 18px; margin: 0; }
+.auth-heading { justify-content: space-between; }
+.auth-heading h2 { margin: 0; }
+.input { font-size: 16px; }
+#wheelCanvas { max-width: 100%; height: auto; aspect-ratio: 1; }
+label { font-size: 14px; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+ol { padding-left: 22px; line-height: 1.9; }
+p { line-height: 1.65; overflow-wrap: anywhere; }
+#drawResult:empty, #authStatus:empty, #otpHint:empty { display: none; }
+#retryInitBtn { margin-bottom: 14px; }
+.success-panel { text-align: center; border-color: var(--emerald); }
+.success-panel .btn + .btn { margin-top: 12px; }
+.success-mark { font-size: 40px; color: #34d399; margin-bottom: 12px; }
+:focus-visible { outline: 3px solid var(--accent-2); outline-offset: 3px; }
+@media (max-width: 360px) { .shell { padding: 12px; } .card { padding: 12px; } }
+@media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
