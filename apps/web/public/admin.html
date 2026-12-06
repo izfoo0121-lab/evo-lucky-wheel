@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>销售员获客管理</title><link rel="stylesheet" href="/css/app.css"><link rel="stylesheet" href="/css/admin.css"></head>
+<body><main class="admin-shell">
+<header class="admin-header"><div><span class="brand-badge">OWNER</span><h1>销售员获客管理</h1><p class="muted">按新用户首次完成手机号验证统计 · 奖励由老板人工处理</p></div><a href="/" class="muted">返回活动页</a></header>
+<p id="status" role="status" aria-live="polite"></p>
+<section id="loginPanel" class="card"><h2>老板登录</h2><form id="loginForm" class="stack"><label for="adminKey">管理密钥 ADMIN_API_KEY</label><input id="adminKey" class="input" type="password" required autocomplete="off"><p class="muted">密钥仅在本页内存中使用，刷新或退出后需重新输入。</p><button class="btn btn-primary" type="submit">登录管理后台</button></form></section>
+<div id="dashboard" hidden>
+<div class="admin-toolbar"><div class="stat-box"><div id="totalVerified" class="stat-val">0</div><div class="stat-label">累计有效注册</div></div><div class="stat-box"><div id="salesCount" class="stat-val">0</div><div class="stat-label">销售员人数</div></div><button id="refreshBtn" class="btn btn-ghost">刷新数据</button><button id="logoutBtn" class="btn btn-ghost">退出</button></div>
+<section class="card"><h2>新增销售员</h2><form id="createForm" class="create-grid"><div><label for="salesName">姓名</label><input id="salesName" class="input" required maxlength="80" placeholder="例如：小陈"></div><div><label for="salesCode">专属代码（可选）</label><input id="salesCode" class="input" minlength="3" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" placeholder="留空自动生成"><small class="muted">3–32 位字母、数字、下划线或连字符</small></div><button class="btn btn-primary" type="submit">创建销售员</button></form></section>
+<section class="card"><h2>销售员与邀请链接</h2><p class="muted">停用后不再记录新的有效注册，历史记录保留。此处不自动发放奖金。</p><div class="table-wrap"><table><thead><tr><th>姓名 / 代码</th><th>状态</th><th>有效注册</th><th>操作</th></tr></thead><tbody id="salesRows"></tbody></table></div><p id="emptySales" hidden>还没有销售员，请先创建。</p></section>
+<section id="detailsPanel" class="card" hidden><div class="admin-header"><h2 id="detailsTitle">注册明细</h2><button id="closeDetailsBtn" class="btn btn-ghost">关闭明细</button></div><p id="detailsSummary" class="muted"></p><div class="table-wrap"><table><thead><tr><th>用户标识</th><th>手机号（已脱敏）</th><th>验证时间</th></tr></thead><tbody id="detailRows"></tbody></table></div><p id="emptyDetails" hidden>暂无有效注册记录。</p><div class="admin-toolbar"><button id="previousBtn" class="btn btn-ghost">上一页</button><span id="pageLabel"></span><button id="nextBtn" class="btn btn-ghost">下一页</button></div></section>
+</div></main><script type="module" src="/js/admin.js"></script></body></html>

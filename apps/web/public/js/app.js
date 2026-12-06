@@ -1,6 +1,13 @@
 import { apiRequest, formatDateTime, formatMoneyCents } from './api.js';
 import { renderQrSvg } from './qr.js';
 import { createTurnstileController } from './turnstile.js';
+import { createSalesVisit, createOtpLifecycle } from './sales-attribution.js';
+
+let salesStorage;
+try { salesStorage = window.sessionStorage; } catch {}
+const salesVisit = createSalesVisit(window.location.search, salesStorage);
+let salesCode = salesVisit.getCode();
+const otpLifecycle = createOtpLifecycle();
 
 const STORAGE = {
   token: 'tgg_user_token',
@@ -20,7 +27,6 @@ const state = {
   prizes: [],
   wheelAngle: 0,
   spinning: false,
-  otpChallengeId: '',
   bindMode: false,
   turnstile: null,
 };
@@ -43,6 +49,25 @@ function getOrCreateGuestFp() {
 }
 
 function captureAttributionParams() {
+  if (salesCode) {
+    document.getElementById('salesBanner').classList.remove('hidden');
+    document.getElementById('salesBannerCode').textContent = salesCode;
+    document.getElementById('claimVerifyBtn').textContent = '验证手机号并领取';
+    document.getElementById('wheelSubtitle').textContent = '欢迎通过销售员邀请参加活动。点击 Sign In，使用短信验证码完成手机号验证；也可先体验转盘。';
+    document.getElementById('rewardsGuideTitle').textContent = '如何完成邀请注册';
+    const steps = document.getElementById('rewardsGuideSteps');
+    steps.replaceChildren();
+    for (const text of [
+      '1. 点击 Sign In，输入手机号并发送短信验证码。',
+      '2. 完成手机号验证后，新用户将计入邀请销售员的有效注册；已有账号不重复计数。',
+      '3. 抽奖及优惠券按各自活动规则处理，与销售员获客统计分开。',
+    ]) { const item = document.createElement('div'); item.textContent = text; steps.append(item); }
+  }
+  if (!salesCode && new URLSearchParams(window.location.search).has('sales')) {
+    const banner = document.getElementById('salesBanner');
+    banner.classList.remove('hidden');
+    banner.textContent = '销售员邀请代码无效，本次注册不会计入销售员。请向销售员索取正确链接。';
+  }
   const params = new URLSearchParams(window.location.search);
   const ref = params.get('ref') || params.get('tgWebAppStartParam')?.replace(/^ref_/, '');
   const utm = params.get('utm_source') || 'link';
@@ -158,7 +183,7 @@ function updatePendingClaimUI() {
   const card = document.getElementById('pendingClaimCard');
   if (!state.user && token) {
     card.classList.remove('hidden');
-    document.getElementById('pendingClaimText').textContent = `You won "${title || 'Store Voucher'}"! Verify your phone or Telegram within 30 mins to unlock the QR code.`;
+    document.getElementById('pendingClaimText').textContent = `You won "${title || 'Store Voucher'}"! ${salesCode ? 'Verify your phone' : 'Verify your phone or Telegram'} within 30 mins to unlock the QR code.`;
   } else {
     card.classList.add('hidden');
   }
@@ -185,10 +210,26 @@ function updateHeaderUI() {
   updatePendingClaimUI();
 }
 
+function refreshSalesVisit() {
+  const currentCode = salesVisit.getCode();
+  const changed = currentCode !== salesCode;
+  if (salesCode && !currentCode) {
+    document.getElementById('salesBanner').textContent = '销售员邀请已过期，请重新打开销售员的邀请链接后注册。';
+    document.getElementById('claimVerifyBtn').textContent = 'Verify Phone / Telegram to Claim';
+  }
+  salesCode = currentCode;
+  return changed;
+}
+
 function openAuthModal(bindMode = false) {
+  refreshSalesVisit();
   state.bindMode = bindMode;
   document.getElementById('authModal').classList.remove('hidden');
   void state.turnstile?.init();
+  const phoneOnly = Boolean(salesCode) && !bindMode;
+  document.getElementById('tgLoginSection').classList.toggle('hidden', phoneOnly);
+  document.getElementById('salesAuthHint').classList.toggle('hidden', !phoneOnly);
+  if (phoneOnly) return;
   const isMockTg = state.config?.tgApiMode === 'mock';
   const mockBtn = document.getElementById('mockTgLoginBtn');
   if (isMockTg) {
@@ -456,7 +497,7 @@ async function init() {
 
   // Telegram Mini App auto-login if running inside Telegram WebApp with initData
   const tgInitData = window.Telegram?.WebApp?.initData;
-  if (tgInitData && !state.token) {
+  if (tgInitData && !state.token && !salesCode) {
     try {
       window.Telegram.WebApp.ready();
       const res = await apiRequest('/api/auth/telegram/miniapp', {
@@ -508,16 +549,17 @@ async function init() {
   });
 
   document.getElementById('sendOtpBtn').addEventListener('click', async () => {
+    if (refreshSalesVisit()) openAuthModal(state.bindMode);
     let submitted = false;
     try {
       const phone = document.getElementById('otpPhoneInput').value.trim();
       const turnstileToken = turnstile.takeToken();
       submitted = true;
-      const res = await apiRequest('/api/auth/otp/send', {
+      const res = await otpLifecycle.send(phone, () => apiRequest('/api/auth/otp/send', {
         method: 'POST',
-        body: { phone, turnstileToken },
-      });
-      state.otpChallengeId = res.challengeId;
+        body: { phone, turnstileToken, salesCode: salesCode || undefined },
+      }));
+      document.getElementById('otpCodeInput').value = '';
       const hint = document.getElementById('mockOtpHint');
       if (res.debugCode) {
         hint.textContent = `Local Debug OTP: ${res.debugCode}`;
@@ -536,11 +578,12 @@ async function init() {
 
   document.getElementById('verifyOtpBtn').addEventListener('click', async () => {
     try {
+      const challenge = otpLifecycle.forPhone(document.getElementById('otpPhoneInput').value.trim());
       const res = await apiRequest('/api/auth/otp/verify', {
         method: 'POST',
         body: {
-          challengeId: state.otpChallengeId,
-          phone: document.getElementById('otpPhoneInput').value.trim(),
+          challengeId: challenge.challengeId,
+          phone: challenge.phone,
           code: document.getElementById('otpCodeInput').value.trim(),
           refCode: localStorage.getItem(STORAGE.refCode) || undefined,
           guestClaimToken: localStorage.getItem(STORAGE.claimToken) || undefined,

@@ -36,11 +36,12 @@ authRoutes.get('/me', requireUserAuth, async (c) => {
 });
 
 authRoutes.post('/otp/send', async (c) => {
-  const body = await c.req.json<{ phone: string; turnstileToken?: string }>();
+  const body = await c.req.json<{ phone: string; turnstileToken?: string; salesCode?: string }>();
   const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || null;
   const result = await sendOtpChallenge(c.env, {
     phone: body.phone || '',
     turnstileToken: body.turnstileToken,
+    salesCode: body.salesCode,
     ip,
   });
   return c.json(result);

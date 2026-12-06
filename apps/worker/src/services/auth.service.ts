@@ -1,3 +1,4 @@
+import { normalizeSalesCode } from './salesman.service.ts';
 import { ensureWalletAccount, AppError } from '../db/helpers.ts';
 import {
   normalizeE164,
@@ -67,11 +68,19 @@ export async function sanitizeUser(user: UserRow) {
 
 export async function sendOtpChallenge(
   env: Env,
-  input: { phone: string; turnstileToken?: string; ip: string | null }
+  input: { phone: string; turnstileToken?: string; ip: string | null; salesCode?: string }
 ) {
   const phoneE164 = normalizeE164(input.phone);
   if (!phoneE164) {
     throw new AppError(400, 'INVALID_PHONE', 'Phone number must be valid E.164 format (e.g. +14155550100)');
+  }
+
+  let salesmanId: string | null = null;
+  if (input.salesCode !== undefined) {
+    const salesCode = normalizeSalesCode(input.salesCode);
+    const salesman = await env.DB.prepare('SELECT id FROM salesmen WHERE code = ? AND is_active = 1').bind(salesCode).first<{ id: string }>();
+    if (!salesman) throw new AppError(400, 'SALESMAN_LINK_INVALID', 'This salesman link is invalid or inactive');
+    salesmanId = salesman.id;
   }
 
   const ts = await verifyTurnstileToken(input.turnstileToken, input.ip, env);
@@ -115,10 +124,10 @@ export async function sendOtpChallenge(
   }
 
   await env.DB.prepare(
-    `INSERT INTO otp_challenges (id, phone_e164, provider, otp_hash, attempts, max_attempts, status, ip_address, expires_at, created_at)
-     VALUES (?, ?, ?, ?, 0, 5, 'PENDING', ?, ?, ?)`
+    `INSERT INTO otp_challenges (id, phone_e164, provider, otp_hash, attempts, max_attempts, status, ip_address, expires_at, created_at, salesman_id)
+     VALUES (?, ?, ?, ?, 0, 5, 'PENDING', ?, ?, ?, ?)`
   )
-    .bind(challengeId, phoneE164, provider.name, otpHash, input.ip, expiresAt, now)
+    .bind(challengeId, phoneE164, provider.name, otpHash, input.ip, expiresAt, now, salesmanId)
     .run();
 
   const sendResult = await provider.sendOtp(phoneE164, rawCode, challengeId);
@@ -210,45 +219,41 @@ export async function verifyOtpAndLogin(
     throw new AppError(401, 'OTP_INVALID', 'Incorrect verification code');
   }
 
-  const consumeRes = await env.DB.prepare(
-    `UPDATE otp_challenges SET status = 'VERIFIED', verified_at = ?
-     WHERE id = ? AND status = 'PENDING' AND expires_at > ?`
-  )
-    .bind(nowSeconds(), challenge.id, nowSeconds())
-    .run();
-  if (!consumeRes.meta.changes) {
-    throw new AppError(409, 'OTP_CONCURRENT_USE', 'OTP already consumed');
-  }
-
-  let user = await env.DB.prepare('SELECT * FROM users WHERE phone_e164 = ?')
-    .bind(phoneE164)
-    .first<UserRow>();
-
-  if (!user) {
-    const userId = randomId('usr');
-    const referralCode = await generateUniqueReferralCode(env.DB);
-    const referrerId = await resolveReferrerId(env.DB, input.refCode, userId);
-    const maskedName = `User ${phoneE164.slice(-4)}`;
-
-    await env.DB.prepare(
+  // The fresh ID gates attribution: a conflicting existing phone can never gain
+  // acquisition credit. D1 executes the batch as one serialized transaction.
+  const userId = randomId('usr');
+  const referralCode = await generateUniqueReferralCode(env.DB);
+  const referrerId = await resolveReferrerId(env.DB, input.refCode, userId);
+  const verifiedAt = nowSeconds();
+  const results = await env.DB.batch([
+    env.DB.prepare(
       `INSERT INTO users (id, phone_e164, display_name, referral_code, referred_by_user_id, attribution_source, spin_tickets, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`
-    )
-      .bind(
-        userId,
-        phoneE164,
-        maskedName,
-        referralCode,
-        referrerId,
-        input.source || 'h5_sms',
-        now,
-        now
-      )
-      .run();
-
-    await ensureWalletAccount(env.DB, userId);
-    user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first<UserRow>();
+       SELECT ?, ?, ?, ?, ?, ?, 1, ?, ?
+       WHERE EXISTS (SELECT 1 FROM otp_challenges WHERE id = ? AND status = 'PENDING' AND expires_at > ?)
+       ON CONFLICT(phone_e164) DO NOTHING`
+    ).bind(userId, phoneE164, `User ${phoneE164.slice(-4)}`, referralCode, referrerId, input.source || 'h5_sms', verifiedAt, verifiedAt, challenge.id, verifiedAt),
+    env.DB.prepare(
+      `INSERT INTO wallet_accounts (user_id, currency, pending_cents, available_cents, withdrawn_cents, updated_at)
+       SELECT id, 'USD', 0, 0, 0, ? FROM users WHERE id = ?`
+    ).bind(verifiedAt, userId),
+    env.DB.prepare(
+      `INSERT INTO salesman_acquisitions (user_id, phone_e164, salesman_id, verified_at, challenge_id)
+       SELECT u.id, u.phone_e164, s.id, ?, c.id FROM users u
+       JOIN otp_challenges c ON c.id = ? AND c.phone_e164 = u.phone_e164
+       JOIN salesmen s ON s.id = c.salesman_id AND s.is_active = 1
+       WHERE u.id = ? AND c.status = 'PENDING' AND c.expires_at > ?`
+    ).bind(verifiedAt, challenge.id, userId, verifiedAt),
+    env.DB.prepare(
+      `UPDATE otp_challenges SET status = 'VERIFIED', verified_at = ?
+       WHERE id = ? AND status = 'PENDING' AND expires_at > ?`
+    ).bind(verifiedAt, challenge.id, verifiedAt),
+  ]);
+  if (!results[3]?.meta.changes) {
+    throw new AppError(409, 'OTP_CONCURRENT_USE', 'OTP already consumed or expired');
   }
+  // Disabling a salesman after send still permits login but awards no credit.
+  const user = await env.DB.prepare('SELECT * FROM users WHERE phone_e164 = ?')
+    .bind(phoneE164).first<UserRow>();
 
   if (!user || user.status !== 'ACTIVE') {
     throw new AppError(403, 'USER_SUSPENDED', 'Account is suspended');

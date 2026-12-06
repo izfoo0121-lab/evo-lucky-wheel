@@ -32,6 +32,11 @@
         </div>
       </div>
 
+      <div id="salesBanner" class="card hidden" role="status">
+        由销售员 <strong id="salesBannerCode"></strong> 邀请，完成手机号验证后，新用户将计入该销售员的有效注册。每位新用户只计一次。
+        <p class="muted">请使用短信验证码注册；Telegram 登录不计入本次邀请。已有账号不计新增。</p>
+      </div>
+
       <!-- TAB 1: WHEEL -->
       <section id="view-wheel" class="view">
         <div class="card">
@@ -39,7 +44,7 @@
             <h2 style="margin: 0">Lucky Wheel</h2>
             <span id="guestTrialPill" class="badge badge-pending">Free Trial Spin Ready</span>
           </div>
-          <p class="muted" style="margin: 0 0 8px">
+          <p id="wheelSubtitle" class="muted" style="margin: 0 0 8px">
             Spin first to reveal your in-store discount voucher, then verify via SMS or Telegram to claim your QR code.
           </p>
 
@@ -62,8 +67,8 @@
         </div>
 
         <div class="card">
-          <h3>How Rewards Work</h3>
-          <div class="muted stack" style="gap: 6px">
+          <h3 id="rewardsGuideTitle">How Rewards Work</h3>
+          <div id="rewardsGuideSteps" class="muted stack" style="gap: 6px">
             <div>1. Spin the wheel &amp; win an offline store voucher.</div>
             <div>2. Show the voucher QR code to an in-store Agent at checkout.</div>
             <div>3. Share your invite link — you earn commission only after your friend's voucher is redeemed in-store.</div>
@@ -215,6 +220,7 @@
 
           <hr style="border: none; border-top: 1px solid var(--border); width: 100%; margin: 6px 0" />
 
+          <p id="salesAuthHint" class="muted hidden">本次销售员邀请仅统计新用户首次完成手机号验证，请使用上方短信验证码。</p>
           <div id="tgLoginSection" class="stack">
             <div class="muted" style="text-align: center">Or 1-Click Telegram Login (No email needed)</div>
             <div id="tgWidgetContainer" style="display: flex; justify-content: center"></div>
