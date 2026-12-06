@@ -1,90 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { createD1Shim, createTestEnv } from './d1-test-utils.ts';
 import { app } from '../src/index.ts';
 import type { Env } from '../src/types.ts';
 
-function createD1Shim() {
-  const sqlite = new DatabaseSync(':memory:');
-  const migrationSql = fs.readFileSync(
-    path.resolve(import.meta.dirname, '../migrations/0001_init.sql'),
-    'utf8'
-  );
-  const seedSql = fs.readFileSync(
-    path.resolve(import.meta.dirname, '../seed.sql'),
-    'utf8'
-  );
-  sqlite.exec(migrationSql);
-  sqlite.exec(seedSql);
-
-  const normalizeBindings = (args: unknown[]) =>
-    args.map((v) => (v === undefined ? null : v));
-
-  const dbShim = {
-    prepare(sql: string) {
-      let boundArgs: unknown[] = [];
-      const stmt = sqlite.prepare(sql);
-      const api = {
-        bind(...args: unknown[]) {
-          boundArgs = normalizeBindings(args);
-          return api;
-        },
-        async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
-          const row = stmt.get(...(boundArgs as [])) as Record<string, unknown> | undefined;
-          if (!row) return null;
-          if (colName) return (row[colName] as T) ?? null;
-          return row as T;
-        },
-        async all<T = Record<string, unknown>>() {
-          const results = stmt.all(...(boundArgs as [])) as T[];
-          return { results, success: true, meta: { changes: 0 } };
-        },
-        async run() {
-          const info = stmt.run(...(boundArgs as []));
-          return {
-            success: true,
-            meta: { changes: Number(info.changes ?? 0) },
-          };
-        },
-      };
-      return api;
-    },
-    async batch(stmts: Array<{ run: () => Promise<unknown> }>) {
-      const out = [];
-      for (const s of stmts) out.push(await s.run());
-      return out;
-    },
-    async exec(sql: string) {
-      sqlite.exec(sql);
-      return { count: 0, duration: 0 };
-    },
-  };
-
-  return { sqlite, db: dbShim as unknown as D1Database };
-}
-
-function createTestEnv(db: D1Database): Env {
-  return {
-    DB: db,
-    APP_ENV: 'local',
-    JWT_SECRET: 'test-jwt-secret-key-32-chars-minimum',
-    ADMIN_API_KEY: 'test-admin-key',
-    SMS_PROVIDER: 'mock',
-    ALLOW_MOCK_OTP: 'true',
-    MOCK_OTP_CODE: '123456',
-    TURNSTILE_MODE: 'mock',
-    TG_API_MODE: 'mock',
-    TG_BOT_TOKEN: '123456:test-bot-token',
-    TG_BOT_USERNAME: 'TestGrowthBot',
-    TG_WEBHOOK_SECRET: 'test-webhook-secret',
-    TG_CHANNEL_ID: '@test_channel',
-    TG_CHANNEL_URL: 'https://t.me/test_channel',
-    WEBAPP_PUBLIC_URL: 'http://127.0.0.1:8788',
-    COMMISSION_SETTLE_DELAY_HOURS: '0',
-  };
-}
 
 async function req(
   env: Env,

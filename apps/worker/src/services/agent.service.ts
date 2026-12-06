@@ -1,4 +1,4 @@
-import { AppError, ensureWalletAccount } from '../db/helpers.ts';
+import { AppError } from '../db/helpers.ts';
 import { nowSeconds, randomId, sha256Hex, signJwt, timingSafeEqualStr } from '../lib/crypto.ts';
 import type { AgentRow, CommissionRuleRow, CouponRow, Env, UserRow } from '../types.ts';
 
@@ -123,38 +123,30 @@ export async function redeemCouponAndAccrueCommission(
     throw new AppError(400, 'INVALID_DEAL_AMOUNT', 'Deal amount must be a positive integer in cents');
   }
 
-  // Idempotent return if this exact redemption request was already processed
-  const existing = await env.DB.prepare(
-    'SELECT * FROM redemptions WHERE idempotency_key = ?'
-  )
-    .bind(input.idempotencyKey)
-    .first<{
-      id: string;
-      coupon_code: string;
-      deal_amount_cents: number;
-      discount_applied_cents: number;
-      net_amount_cents: number;
-      created_at: number;
+  const notes = input.notes?.trim() || null;
+  const lookup = () => env.DB.prepare('SELECT * FROM redemptions WHERE idempotency_key = ?')
+    .bind(input.idempotencyKey).first<{
+      id: string; agent_id: string; coupon_code: string; notes: string | null;
+      deal_amount_cents: number; discount_applied_cents: number; net_amount_cents: number; created_at: number;
     }>();
-  if (existing) {
+  const replay = async (existing: NonNullable<Awaited<ReturnType<typeof lookup>>>) => {
+    if (existing.agent_id !== input.agentId || existing.coupon_code !== code ||
+        existing.deal_amount_cents !== input.dealAmountCents || existing.notes !== notes) {
+      throw new AppError(409, 'IDEMPOTENCY_CONFLICT', 'Idempotency key belongs to a different request');
+    }
     const comms = await env.DB.prepare(
-      'SELECT beneficiary_user_id, level, commission_cents, status FROM commissions WHERE redemption_id = ?'
-    )
-      .bind(existing.id)
-      .all();
+      `SELECT id AS commissionId, beneficiary_user_id AS beneficiaryUserId,
+        level, commission_cents AS commissionCents, status FROM commissions WHERE redemption_id = ? ORDER BY level`
+    ).bind(existing.id).all();
     return {
       idempotentReplay: true,
-      redemption: {
-        id: existing.id,
-        couponCode: existing.coupon_code,
-        dealAmountCents: existing.deal_amount_cents,
-        discountAppliedCents: existing.discount_applied_cents,
-        netAmountCents: existing.net_amount_cents,
-        createdAt: existing.created_at,
-      },
-      commissions: comms.results,
+      redemption: { id: existing.id, couponCode: existing.coupon_code, dealAmountCents: existing.deal_amount_cents,
+        discountAppliedCents: existing.discount_applied_cents, netAmountCents: existing.net_amount_cents, createdAt: existing.created_at },
+      commissions: comms.results.map((row) => ({ ...row })),
     };
-  }
+  };
+  const existing = await lookup();
+  if (existing) return replay(existing);
 
   const coupon = await env.DB.prepare('SELECT * FROM coupons WHERE code = ?')
     .bind(code)
@@ -171,18 +163,6 @@ export async function redeemCouponAndAccrueCommission(
   }
 
   const now = nowSeconds();
-  const redeemRes = await env.DB.prepare(
-    `UPDATE coupons
-     SET status = 'REDEEMED', redeemed_at = ?
-     WHERE id = ? AND status = 'ISSUED' AND expires_at > ?`
-  )
-    .bind(now, coupon.id, now)
-    .run();
-
-  if (!redeemRes.meta.changes) {
-    throw new AppError(409, 'COUPON_UNAVAILABLE', 'Coupon is already redeemed, void, or expired');
-  }
-
   const discountAppliedCents =
     coupon.discount_bps > 0
       ? Math.floor((input.dealAmountCents * coupon.discount_bps) / 10000)
@@ -190,24 +170,17 @@ export async function redeemCouponAndAccrueCommission(
   const netAmountCents = Math.max(0, input.dealAmountCents - discountAppliedCents);
 
   const redemptionId = randomId('rdm');
-  await env.DB.prepare(
-    `INSERT INTO redemptions (id, coupon_id, coupon_code, agent_id, customer_user_id, deal_amount_cents, discount_applied_cents, net_amount_cents, notes, idempotency_key, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
-      redemptionId,
-      coupon.id,
-      coupon.code,
-      input.agentId,
-      coupon.user_id,
-      input.dealAmountCents,
-      discountAppliedCents,
-      netAmountCents,
-      input.notes?.trim() || null,
-      input.idempotencyKey,
-      now
-    )
-    .run();
+  const statements: D1PreparedStatement[] = [
+    env.DB.prepare(`INSERT INTO redemptions
+      (id, coupon_id, coupon_code, agent_id, customer_user_id, deal_amount_cents, discount_applied_cents, net_amount_cents, notes, idempotency_key, created_at)
+      SELECT ?, id, code, ?, user_id, ?, ?, ?, ?, ?, ? FROM coupons
+      WHERE id = ? AND status = 'ISSUED' AND expires_at > ? AND min_spend_cents <= ?`)
+      .bind(redemptionId, input.agentId, input.dealAmountCents, discountAppliedCents, netAmountCents,
+        notes, input.idempotencyKey, now, coupon.id, now, input.dealAmountCents),
+    env.DB.prepare(`UPDATE coupons SET status = 'REDEEMED', redeemed_at = ?
+      WHERE id = ? AND EXISTS (SELECT 1 FROM redemptions WHERE id = ?)`)
+      .bind(now, coupon.id, redemptionId),
+  ];
 
   // Traverse referral chain (Level 1 active; Level 2+ automatically supported when enabled in commission_rules)
   const accruedCommissions: Array<{
@@ -251,73 +224,51 @@ export async function redeemCouponAndAccrueCommission(
         const matureAt = now + Math.max(0, delayHours) * 3600;
         const commissionId = randomId('com');
 
-        const commIns = await env.DB.prepare(
-          `INSERT OR IGNORE INTO commissions (id, redemption_id, beneficiary_user_id, source_user_id, level, rule_id, deal_amount_cents, commission_cents, status, mature_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`
-        )
-          .bind(
-            commissionId,
-            redemptionId,
-            beneficiaryId,
-            coupon.user_id,
-            level,
-            rule.id,
-            input.dealAmountCents,
-            commissionCents,
-            matureAt,
-            now
-          )
-          .run();
-
-        if (commIns.meta.changes) {
-          await ensureWalletAccount(env.DB, beneficiaryId);
-          await env.DB.prepare(
-            `UPDATE wallet_accounts
-             SET pending_cents = pending_cents + ?, updated_at = ?
-             WHERE user_id = ?`
-          )
-            .bind(commissionCents, now, beneficiaryId)
-            .run();
-
-          const walletAfter = await env.DB.prepare(
-            'SELECT pending_cents FROM wallet_accounts WHERE user_id = ?'
-          )
-            .bind(beneficiaryId)
-            .first<{ pending_cents: number }>();
-
-          await env.DB.prepare(
-            `INSERT INTO ledger_entries (id, user_id, entry_type, bucket, delta_cents, balance_after_cents, reference_type, reference_id, idempotency_key, meta_json, created_at)
-             VALUES (?, ?, 'COMMISSION_ACCRUED', 'PENDING', ?, ?, 'redemption', ?, ?, ?, ?)`
-          )
-            .bind(
-              randomId('ldg'),
-              beneficiaryId,
-              commissionCents,
-              walletAfter?.pending_cents ?? commissionCents,
-              redemptionId,
-              `comm_accrue:${redemptionId}:L${level}`,
-              JSON.stringify({
-                level,
-                couponCode: coupon.code,
-                dealAmountCents: input.dealAmountCents,
-                ruleId: rule.id,
-              }),
-              now
-            )
-            .run();
-
-          accruedCommissions.push({
-            commissionId,
-            beneficiaryUserId: beneficiaryId,
-            level,
-            commissionCents,
-            status: 'PENDING',
-          });
-        }
+        statements.push(
+          env.DB.prepare(`INSERT INTO commissions
+            (id, redemption_id, beneficiary_user_id, source_user_id, level, rule_id, deal_amount_cents, commission_cents, status, mature_at, created_at)
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?
+            WHERE EXISTS (SELECT 1 FROM redemptions WHERE id = ?)`)
+            .bind(commissionId, redemptionId, beneficiaryId, coupon.user_id, level, rule.id,
+              input.dealAmountCents, commissionCents, matureAt, now, redemptionId),
+          env.DB.prepare(`INSERT INTO wallet_accounts
+            (user_id, currency, pending_cents, available_cents, withdrawn_cents, updated_at)
+            SELECT ?, 'USD', 0, 0, 0, ? WHERE EXISTS (SELECT 1 FROM redemptions WHERE id = ?)
+            ON CONFLICT(user_id) DO NOTHING`).bind(beneficiaryId, now, redemptionId),
+          env.DB.prepare(`UPDATE wallet_accounts SET pending_cents = pending_cents + ?, updated_at = ?
+            WHERE user_id = ? AND EXISTS (SELECT 1 FROM redemptions WHERE id = ?)`)
+            .bind(commissionCents, now, beneficiaryId, redemptionId),
+          env.DB.prepare(`INSERT INTO ledger_entries
+            (id, user_id, entry_type, bucket, delta_cents, balance_after_cents, reference_type, reference_id, idempotency_key, meta_json, created_at)
+            SELECT ?, user_id, 'COMMISSION_ACCRUED', 'PENDING', ?, pending_cents, 'redemption', ?, ?, ?, ?
+            FROM wallet_accounts WHERE user_id = ? AND EXISTS (SELECT 1 FROM redemptions WHERE id = ?)`)
+            .bind(randomId('ldg'), commissionCents, redemptionId, `comm_accrue:${redemptionId}:L${level}`,
+              JSON.stringify({ level, couponCode: coupon.code, dealAmountCents: input.dealAmountCents, ruleId: rule.id }),
+              now, beneficiaryId, redemptionId),
+        );
+        accruedCommissions.push({ commissionId, beneficiaryUserId: beneficiaryId, level, commissionCents, status: 'PENDING' });
       }
     }
 
     currentSourceUser = beneficiary;
+  }
+
+  // D1 batches are transactions: a failed commission/ledger write rolls back
+  // the request claim and coupon transition as well as all earlier accruals.
+  let results: D1Result[];
+  try {
+    results = await env.DB.batch(statements);
+  } catch (error) {
+    if (error instanceof Error && /UNIQUE constraint failed: redemptions\.idempotency_key/i.test(error.message)) {
+      const concurrent = await lookup();
+      if (concurrent) return replay(concurrent);
+    }
+    throw error;
+  }
+  if (!results[0]?.meta.changes) {
+    const concurrent = await lookup();
+    if (concurrent) return replay(concurrent);
+    throw new AppError(409, 'COUPON_UNAVAILABLE', 'Coupon is already redeemed, void, or expired');
   }
 
   return {

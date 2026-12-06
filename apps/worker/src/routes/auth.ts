@@ -19,6 +19,7 @@ authRoutes.get('/config', (c) => {
     appEnv: c.env.APP_ENV || 'local',
     smsProvider: c.env.SMS_PROVIDER || 'mock',
     turnstileMode: c.env.TURNSTILE_MODE || 'mock',
+    turnstileSiteKey: c.env.TURNSTILE_SITE_KEY || '',
     tgApiMode: c.env.TG_API_MODE || 'mock',
     tgBotUsername: c.env.TG_BOT_USERNAME || 'YourGrowthBot',
     tgChannelUrl: c.env.TG_CHANNEL_URL || 'https://t.me/your_official_channel',

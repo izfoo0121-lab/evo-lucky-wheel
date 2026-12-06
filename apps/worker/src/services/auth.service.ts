@@ -176,16 +176,25 @@ export async function verifyOtpAndLogin(
     throw new AppError(400, 'OTP_ALREADY_USED', 'OTP challenge is no longer valid');
   }
   if (challenge.expires_at <= now) {
-    await env.DB.prepare("UPDATE otp_challenges SET status = 'EXPIRED' WHERE id = ?")
+    await env.DB.prepare("UPDATE otp_challenges SET status = 'EXPIRED' WHERE id = ? AND status = 'PENDING'")
       .bind(challenge.id)
       .run();
     throw new AppError(400, 'OTP_EXPIRED', 'OTP code has expired');
   }
   if (challenge.attempts >= challenge.max_attempts) {
-    await env.DB.prepare("UPDATE otp_challenges SET status = 'LOCKED' WHERE id = ?")
-      .bind(challenge.id)
-      .run();
     throw new AppError(429, 'OTP_LOCKED', 'Too many wrong attempts; request a new code');
+  }
+
+  // Reserve before any external verification. The counter is authoritative even
+  // while status remains PENDING: exhausted challenges cannot admit more calls.
+  // Do not mark LOCKED on failure: another admitted request may still succeed.
+  const admitted = await env.DB.prepare(
+    `UPDATE otp_challenges SET attempts = attempts + 1
+     WHERE id = ? AND phone_e164 = ? AND status = 'PENDING'
+       AND expires_at > ? AND attempts < max_attempts`
+  ).bind(challenge.id, phoneE164, nowSeconds()).run();
+  if (!admitted.meta.changes) {
+    throw new AppError(429, 'OTP_LOCKED', 'OTP challenge expired, consumed or attempt limit reached');
   }
 
   let verified = false;
@@ -198,19 +207,14 @@ export async function verifyOtpAndLogin(
   }
 
   if (!verified) {
-    const nextAttempts = challenge.attempts + 1;
-    const nextStatus = nextAttempts >= challenge.max_attempts ? 'LOCKED' : 'PENDING';
-    await env.DB.prepare('UPDATE otp_challenges SET attempts = ?, status = ? WHERE id = ?')
-      .bind(nextAttempts, nextStatus, challenge.id)
-      .run();
     throw new AppError(401, 'OTP_INVALID', 'Incorrect verification code');
   }
 
   const consumeRes = await env.DB.prepare(
     `UPDATE otp_challenges SET status = 'VERIFIED', verified_at = ?
-     WHERE id = ? AND status = 'PENDING'`
+     WHERE id = ? AND status = 'PENDING' AND expires_at > ?`
   )
-    .bind(now, challenge.id)
+    .bind(nowSeconds(), challenge.id, nowSeconds())
     .run();
   if (!consumeRes.meta.changes) {
     throw new AppError(409, 'OTP_CONCURRENT_USE', 'OTP already consumed');

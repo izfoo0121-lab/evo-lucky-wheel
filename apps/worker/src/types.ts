@@ -15,6 +15,7 @@ export interface Env {
   WHATSAPP_PHONE_NUMBER_ID?: string;
   WHATSAPP_OTP_TEMPLATE_NAME?: string;
   TURNSTILE_MODE?: string;
+  TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
   TG_API_MODE?: string;
   TG_BOT_TOKEN?: string;

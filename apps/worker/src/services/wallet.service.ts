@@ -98,74 +98,31 @@ export async function settleMatureCommissions(db: D1Database, nowOverride?: numb
   let settledCents = 0;
 
   for (const row of matureRows.results) {
-    const updComm = await db
-      .prepare(
-        `UPDATE commissions SET status = 'AVAILABLE', settled_at = ?
-         WHERE id = ? AND status = 'PENDING'`
-      )
-      .bind(now, row.id)
-      .run();
-    if (!updComm.meta.changes) continue;
-
-    await ensureWalletAccount(db, row.beneficiary_user_id);
-    const updWallet = await db
-      .prepare(
-        `UPDATE wallet_accounts
-         SET pending_cents = pending_cents - ?,
-             available_cents = available_cents + ?,
-             updated_at = ?
-         WHERE user_id = ? AND pending_cents >= ?`
-      )
-      .bind(row.commission_cents, row.commission_cents, now, row.beneficiary_user_id, row.commission_cents)
-      .run();
-
-    if (!updWallet.meta.changes) {
-      // Revert commission state on unexpected balance anomaly
-      await db
-        .prepare("UPDATE commissions SET status = 'PENDING', settled_at = NULL WHERE id = ?")
-        .bind(row.id)
-        .run();
-      continue;
-    }
-
-    const walletAfter = await db
-      .prepare('SELECT pending_cents, available_cents FROM wallet_accounts WHERE user_id = ?')
-      .bind(row.beneficiary_user_id)
-      .first<{ pending_cents: number; available_cents: number }>();
-
-    await db
-      .prepare(
-        `INSERT OR IGNORE INTO ledger_entries
-         (id, user_id, entry_type, bucket, delta_cents, balance_after_cents, reference_type, reference_id, idempotency_key, created_at)
-         VALUES (?, ?, 'COMMISSION_SETTLED', 'PENDING', ?, ?, 'commission', ?, ?, ?)`
-      )
-      .bind(
-        randomId('ldg'),
-        row.beneficiary_user_id,
-        -row.commission_cents,
-        walletAfter?.pending_cents ?? 0,
-        row.id,
-        `comm_settle_p:${row.id}`,
-        now
-      )
-      .run();
-
-    await db
-      .prepare(
-        `INSERT OR IGNORE INTO ledger_entries
-         (id, user_id, entry_type, bucket, delta_cents, balance_after_cents, reference_type, reference_id, idempotency_key, created_at)
-         VALUES (?, ?, 'COMMISSION_SETTLED', 'AVAILABLE', ?, ?, 'commission', ?, ?, ?)`
-      )
-      .bind(
-        randomId('ldg'),
-        row.beneficiary_user_id,
-        row.commission_cents,
-        walletAfter?.available_cents ?? row.commission_cents,
-        row.id,
-        `comm_settle_a:${row.id}`,
-        now
-      )
-      .run();
+    const claimId = randomId('ldg');
+    const results = await db.batch([
+      // The pending ledger row is a fresh invocation-specific claim. Its balance
+      // is calculated inside the transaction before the paired wallet update.
+      db.prepare(`INSERT INTO ledger_entries
+        (id, user_id, entry_type, bucket, delta_cents, balance_after_cents, reference_type, reference_id, idempotency_key, created_at)
+        SELECT ?, w.user_id, 'COMMISSION_SETTLED', 'PENDING', -c.commission_cents,
+          w.pending_cents - c.commission_cents, 'commission', c.id, ?, ?
+        FROM commissions c JOIN wallet_accounts w ON w.user_id = c.beneficiary_user_id
+        WHERE c.id = ? AND c.status = 'PENDING' AND c.mature_at <= ? AND w.pending_cents >= c.commission_cents`)
+        .bind(claimId, `comm_settle_p:${row.id}`, now, row.id, now),
+      db.prepare(`UPDATE commissions SET status = 'AVAILABLE', settled_at = ?
+        WHERE id = ? AND EXISTS (SELECT 1 FROM ledger_entries WHERE id = ?)`)
+        .bind(now, row.id, claimId),
+      db.prepare(`UPDATE wallet_accounts SET pending_cents = pending_cents - ?,
+        available_cents = available_cents + ?, updated_at = ?
+        WHERE user_id = ? AND EXISTS (SELECT 1 FROM ledger_entries WHERE id = ?)`)
+        .bind(row.commission_cents, row.commission_cents, now, row.beneficiary_user_id, claimId),
+      db.prepare(`INSERT INTO ledger_entries
+        (id, user_id, entry_type, bucket, delta_cents, balance_after_cents, reference_type, reference_id, idempotency_key, created_at)
+        SELECT ?, user_id, 'COMMISSION_SETTLED', 'AVAILABLE', ?, available_cents, 'commission', ?, ?, ?
+        FROM wallet_accounts WHERE user_id = ? AND EXISTS (SELECT 1 FROM ledger_entries WHERE id = ?)`)
+        .bind(randomId('ldg'), row.commission_cents, row.id, `comm_settle_a:${row.id}`, now, row.beneficiary_user_id, claimId),
+    ]);
+    if (!results[0]?.meta.changes) continue;
 
     settledCount++;
     settledCents += row.commission_cents;
@@ -193,72 +150,60 @@ export async function requestWithdrawal(
     throw new AppError(400, 'INVALID_PAYOUT_INFO', 'Payout channel and account are required');
   }
 
-  const existing = await db
-    .prepare('SELECT * FROM withdrawals WHERE idempotency_key = ?')
-    .bind(input.idempotencyKey)
-    .first();
-  if (existing) {
-    return { idempotentReplay: true, withdrawal: existing };
-  }
+  const lookup = () => db.prepare('SELECT * FROM withdrawals WHERE idempotency_key = ?')
+    .bind(input.idempotencyKey).first<{
+      id: string; user_id: string; amount_cents: number; payout_channel: string;
+      payout_account: string; status: string; created_at: number;
+    }>();
+  const response = (row: NonNullable<Awaited<ReturnType<typeof lookup>>>, replay: boolean) => {
+    if (row.user_id !== userId || row.amount_cents !== input.amountCents ||
+        row.payout_channel !== channel || row.payout_account !== account) {
+      throw new AppError(409, 'IDEMPOTENCY_CONFLICT', 'Idempotency key belongs to a different request');
+    }
+    return { idempotentReplay: replay, withdrawal: {
+      id: row.id, amount_cents: row.amount_cents, payout_channel: row.payout_channel,
+      payout_account: row.payout_account, status: row.status, created_at: row.created_at,
+    } };
+  };
+  const existing = await lookup();
+  if (existing) return response(existing, true);
 
-  await ensureWalletAccount(db, userId);
   const now = nowSeconds();
-
-  const deduct = await db
-    .prepare(
-      `UPDATE wallet_accounts
-       SET available_cents = available_cents - ?,
-           withdrawn_cents = withdrawn_cents + ?,
-           updated_at = ?
-       WHERE user_id = ? AND available_cents >= ?`
-    )
-      .bind(input.amountCents, input.amountCents, now, userId, input.amountCents)
-      .run();
-
-  if (!deduct.meta.changes) {
+  const withdrawalId = randomId('wdl');
+  // The conditional claim and all balance/ledger writes share one D1 transaction.
+  // Every dependent write is gated by this invocation's fresh operation ID.
+  let results: D1Result[];
+  try {
+    results = await db.batch([
+      db.prepare(`INSERT INTO withdrawals
+        (id, user_id, amount_cents, payout_channel, payout_account, status, idempotency_key, created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, 'PENDING', ?, ?, ? FROM wallet_accounts
+        WHERE user_id = ? AND available_cents >= ?`)
+        .bind(withdrawalId, userId, input.amountCents, channel, account, input.idempotencyKey, now, now, userId, input.amountCents),
+      db.prepare(`UPDATE wallet_accounts SET available_cents = available_cents - ?,
+        withdrawn_cents = withdrawn_cents + ?, updated_at = ?
+        WHERE user_id = ? AND EXISTS (SELECT 1 FROM withdrawals WHERE id = ?)`)
+        .bind(input.amountCents, input.amountCents, now, userId, withdrawalId),
+      db.prepare(`INSERT INTO ledger_entries
+        (id, user_id, entry_type, bucket, delta_cents, balance_after_cents, reference_type, reference_id, idempotency_key, created_at)
+        SELECT ?, user_id, 'WITHDRAW_REQUESTED', 'AVAILABLE', ?, available_cents, 'withdrawal', ?, ?, ?
+        FROM wallet_accounts WHERE user_id = ? AND EXISTS (SELECT 1 FROM withdrawals WHERE id = ?)`)
+        .bind(randomId('ldg'), -input.amountCents, withdrawalId, `wdl_req:${withdrawalId}`, now, userId, withdrawalId),
+    ]);
+  } catch (error) {
+    // Only a duplicate request claim can become a successful replay. Other SQL
+    // failures (including later ledger failures) must remain visible to callers.
+    if (error instanceof Error && /UNIQUE constraint failed: withdrawals\.idempotency_key/i.test(error.message)) {
+      const concurrent = await lookup();
+      if (concurrent) return response(concurrent, true);
+    }
+    throw error;
+  }
+  if (!results[0]?.meta.changes) {
+    const concurrent = await lookup();
+    if (concurrent) return response(concurrent, true);
     throw new AppError(400, 'INSUFFICIENT_AVAILABLE_BALANCE', 'Insufficient available balance');
   }
-
-  const withdrawalId = randomId('wdl');
-  await db
-    .prepare(
-      `INSERT INTO withdrawals (id, user_id, amount_cents, payout_channel, payout_account, status, idempotency_key, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?, ?)`
-    )
-    .bind(withdrawalId, userId, input.amountCents, channel, account, input.idempotencyKey, now, now)
-    .run();
-
-  const walletAfter = await db
-    .prepare('SELECT available_cents FROM wallet_accounts WHERE user_id = ?')
-    .bind(userId)
-    .first<{ available_cents: number }>();
-
-  await db
-    .prepare(
-      `INSERT INTO ledger_entries
-       (id, user_id, entry_type, bucket, delta_cents, balance_after_cents, reference_type, reference_id, idempotency_key, created_at)
-       VALUES (?, ?, 'WITHDRAW_REQUESTED', 'AVAILABLE', ?, ?, 'withdrawal', ?, ?, ?)`
-    )
-    .bind(
-      randomId('ldg'),
-      userId,
-      -input.amountCents,
-      walletAfter?.available_cents ?? 0,
-      withdrawalId,
-      `wdl_req:${withdrawalId}`,
-      now
-    )
-    .run();
-
-  return {
-    idempotentReplay: false,
-    withdrawal: {
-      id: withdrawalId,
-      amount_cents: input.amountCents,
-      payout_channel: channel,
-      payout_account: account,
-      status: 'PENDING',
-      created_at: now,
-    },
-  };
+  return response({ id: withdrawalId, user_id: userId, amount_cents: input.amountCents,
+    payout_channel: channel, payout_account: account, status: 'PENDING', created_at: now }, false);
 }

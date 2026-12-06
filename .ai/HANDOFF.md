@@ -1,5 +1,18 @@
 # Project handoff
 
+## 2026-12-06 — Codex: PR #1 status and code review
+
+- Reviewed published head 695af9e on codex/integrate-worker-pages. GitHub: OPEN, MERGEABLE/CLEAN, no conflicts. Vercel and Vercel Preview Comments pass; no Actions test runs or review approvals. Existing Vercel integration automatically deployed a preview on the prior push; no deployment initiated during this review.
+- Review found five P1 issues (withdrawal atomicity, redemption atomicity, cross-user withdrawal replay, concurrent OTP attempt undercount, missing live Turnstile integration) and three P2 spin issues (retry double debit, no-prize ticket loss, concurrent duplicate guest claims). See .ai/PR1_REVIEW.md for reproduction details and locations. Recommendation: do not merge before addressing findings.
+- Actual-service isolated SQLite reproductions support transaction and OTP findings; production services were not exercised. Application code remains unchanged. Local-only modifications: this handoff and the review report. No commit/push/PR comment/merge/deployment performed.
+
+## 2026-12-06 — Codex: branch pushed and PR opened
+
+- User subsequently authorized pushing `codex/integrate-worker-pages` and opening a PR to main; previous push prohibition is superseded by this explicit request. Merge and deployment remain prohibited.
+- Pushed commit `695af9e617dd3755226b31194036b3535ee0dd40` to origin and configured upstream tracking. Created PR #1: https://github.com/izfoo0121-lab/evo-lucky-wheel/pull/1, with scope, verification results and limitations.
+- Verified PR OPEN, base main, correct head SHA, mergedAt null and autoMergeRequest null. Remote main remains `cd6abfb1378f065162d232ba52df1a59f305b7a0`. No merge/deployment performed. Used authenticated GitHub CLI because connector is not connected.
+- Changed locally this turn: this handoff entry only, intentionally left uncommitted after publishing the reviewed commit. Pending: PR review and later explicit authorization for merge/deployment.
+
 ## 2026-12-06 — Codex: authorized local integration commit
 
 - User authorized committing the reviewed integration on `codex/integrate-worker-pages` using the proposed title/body; pushing remains explicitly prohibited.
@@ -61,3 +74,28 @@
 - Git note: the current container repository ignores these project files, so `git status` and `git diff` do not show their changes; files were verified directly on disk.
 - No existing AGENTS.md, CLAUDE.md, or .ai/HANDOFF.md found in worktree or main repository root at task start. User-provided instructions were followed.
 - Pending: Unix process-group cleanup is implemented but not exercised on this Windows host. Existing Wrangler version warning remains. Other suggested handoff features are outside this task. No commit, push, or deployment performed.
+
+## 2026-12-06 — Codex: PR #1 review fixes (local only)
+
+- Repository/branch: C:/Users/tgy_3/Documents/Codex/evo-lucky-wheel, codex/integrate-worker-pages; HEAD remains 695af9e617dd3755226b31194036b3535ee0dd40.
+- Fixed all eight review findings: atomic withdrawal admission/debit/ledger; atomic coupon redemption/commission; actor and normalized-parameter checks on idempotent replays; atomic OTP attempt admission; real Turnstile widget token lifecycle; atomic authenticated spins; no-prize failure without ticket debit; atomic guest fingerprint reservation. Commission settlement and reward claim/reclaim paths also use atomic batches. No schema migration required.
+- Changed Worker services auth, wallet, agent, wheel; auth route and types; web index/app plus new turnstile.js; .env.example and docs/mvp-setup.md. Extracted transactional SQLite D1 test helper, updated existing E2E test and added auth, money, wheel and Turnstile regression suites. Updated this handoff and .ai/PR1_REVIEW.md, preserving prior review evidence.
+- Verification: npm.cmd run typecheck passed; npm.cmd test passed all 47 tests (40 added); npm.cmd audit reported zero vulnerabilities. Regression coverage includes concurrent same/different-key operations, owner/parameter conflicts, insufficient funds, stock/ticket limits, injected write failures and rollback, commission settlement, OTP concurrency and widget expiry/reset.
+- Actual local Wrangler/D1 smoke passed: concurrent guest reservation/claim, authenticated spin replay and cross-user rejection, redemption and commission settlement, single withdrawal/debit/ledger with owner/parameter checks, and ten wrong OTP requests admitting exactly five attempts. Four current/legacy HTML routes returned matching disk content, and Worker/Pages health checks passed. Local mock providers only; no real SMS or live external Turnstile challenge tested.
+- Final checks: git diff --check passed; original root HTML and legacy snapshots unchanged against HEAD; index empty; environment secrets, dependencies and temporary .wrangler smoke helper remain ignored. Local services stopped and ports 8787/8788 released.
+- Pending: configure TURNSTILE_SITE_KEY and validate the live challenge/SMS flow with intended provider credentials before production. Backend CI remains a separate recommendation. All fixes are unstaged/local; PR has not been updated. No commit, push, merge or deployment performed.
+
+## 2026-12-06 — Codex: final review and pre-commit checks
+
+- Branch/worktree: codex/integrate-worker-pages, C:/Users/tgy_3/Documents/Codex/evo-lucky-wheel. Reviewed the uncommitted eight-finding remediation against HEAD 695af9e, including independent wallet/agent/wheel review and OTP/Turnstile review. No new actionable findings identified within this scope; this is not a guarantee against undiscovered defects.
+- Fresh verification: typecheck passed, 47/47 tests passed, dependency audit zero vulnerabilities. All 19 candidate files relate to fixes, regression tests, configuration/setup documentation or review/handoff records. Credential signature scan found no matches; private environment/dependency/runtime paths remain ignored. Index is empty; no staging performed. Original root HTML and legacy snapshots match HEAD; origin/main remains an ancestor of HEAD. Whitespace check passed.
+- This task changes only this handoff record. Earlier real local Wrangler/D1 smoke evidence remains in the prior entry; it was not rerun during this final review. Real SMS and external Turnstile challenges remain untested, and backend CI remains a separate recommendation.
+- Suggested commit title: fix: make redemption and rewards atomic and harden OTP authentication
+- Suggested body: Make withdrawal, redemption, commission settlement and wheel rewards atomic; enforce replay ownership and input consistency; cap concurrent OTP attempts and integrate live Turnstile tokens; add 40 concurrency, rollback, idempotency and authorization regressions. Validation: typecheck and all 47 tests pass; npm audit reports zero vulnerabilities. No migration or legacy page changes.
+- No commit, push, merge or deployment. HEAD unchanged; all remediation remains local and unstaged.
+
+## 2026-12-06 — Codex: authorized local commit of eight fixes
+
+- User authorized committing the reviewed 19 files on codex/integrate-worker-pages using the agreed message. Scope includes Worker/web fixes, regression tests, example configuration, setup documentation and review/handoff records. This entry is included in that commit.
+- Pre-commit branch and file inventory match the reviewed scope; whitespace check passed. Final-review evidence above: 47 tests and typecheck passed, audit zero vulnerabilities; original pages/history retained. No application edits since review.
+- Commit operation is local only. Push, merge and deployment remain unauthorized. Real SMS/live Turnstile validation remains pending as documented above.

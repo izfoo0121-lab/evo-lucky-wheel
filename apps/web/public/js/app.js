@@ -1,5 +1,6 @@
 import { apiRequest, formatDateTime, formatMoneyCents } from './api.js';
 import { renderQrSvg } from './qr.js';
+import { createTurnstileController } from './turnstile.js';
 
 const STORAGE = {
   token: 'tgg_user_token',
@@ -21,6 +22,7 @@ const state = {
   spinning: false,
   otpChallengeId: '',
   bindMode: false,
+  turnstile: null,
 };
 
 function showToast(msg) {
@@ -186,6 +188,7 @@ function updateHeaderUI() {
 function openAuthModal(bindMode = false) {
   state.bindMode = bindMode;
   document.getElementById('authModal').classList.remove('hidden');
+  void state.turnstile?.init();
   const isMockTg = state.config?.tgApiMode === 'mock';
   const mockBtn = document.getElementById('mockTgLoginBtn');
   if (isMockTg) {
@@ -446,6 +449,8 @@ async function init() {
     apiRequest('/api/wheel/prizes'),
   ]);
   state.config = cfg;
+  const turnstile = createTurnstileController(cfg);
+  state.turnstile = turnstile;
   state.prizes = prizesRes.prizes;
   drawWheel(0);
 
@@ -503,11 +508,14 @@ async function init() {
   });
 
   document.getElementById('sendOtpBtn').addEventListener('click', async () => {
+    let submitted = false;
     try {
       const phone = document.getElementById('otpPhoneInput').value.trim();
+      const turnstileToken = turnstile.takeToken();
+      submitted = true;
       const res = await apiRequest('/api/auth/otp/send', {
         method: 'POST',
-        body: { phone, turnstileToken: 'mock-pass' },
+        body: { phone, turnstileToken },
       });
       state.otpChallengeId = res.challengeId;
       const hint = document.getElementById('mockOtpHint');
@@ -521,6 +529,8 @@ async function init() {
       showToast('Verification code sent!');
     } catch (err) {
       showToast(err.message);
+    } finally {
+      if (submitted) turnstile.finishSubmission();
     }
   });
 

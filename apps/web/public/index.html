@@ -200,11 +200,13 @@
 
           <div id="turnstileBox" class="pill" style="justify-content: space-between; border-radius: 10px">
             <span class="muted">Turnstile Anti-Bot</span>
-            <span id="turnstileStatus" class="badge badge-issued">Ready</span>
+            <span id="turnstileStatus" class="badge badge-issued" role="status" aria-live="polite">Loading…</span>
           </div>
+          <div id="turnstileWidget"></div>
+          <div id="retryTurnstileBtn" hidden><button class="btn btn-ghost">Retry human verification</button></div>
 
           <div class="row">
-            <button id="sendOtpBtn" class="btn btn-ghost" style="flex: 1">Send OTP</button>
+            <button id="sendOtpBtn" class="btn btn-ghost" style="flex: 1" disabled>Send OTP</button>
             <input id="otpCodeInput" class="input" style="flex: 1" placeholder="6-digit code" />
           </div>
           <div id="mockOtpHint" class="muted hidden" style="color: #fbbf24"></div>

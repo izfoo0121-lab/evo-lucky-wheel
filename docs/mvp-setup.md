@@ -149,3 +149,9 @@ npm.cmd run dev:web
    - `JWT_SECRET`, `ADMIN_API_KEY`, `TURNSTILE_SECRET_KEY`, `TG_BOT_TOKEN`, `TG_WEBHOOK_SECRET`, and your chosen SMS provider secrets (`TWILIO_*` or `SMS_WEBHOOK_*` or `WHATSAPP_CLOUD_*`).
    - Switch `APP_ENV = "production"`, `ALLOW_MOCK_OTP = "false"`, `TURNSTILE_MODE = "live"`, `TG_API_MODE = "live"`, `SMS_PROVIDER = "twilio_verify"` (or `"webhook"`).
 4. Bind the Pages project to the Worker via a **Cloudflare Pages Service Binding** named `API` so all `/api/*` and `/webhook/*` traffic stays inside Cloudflare's edge network with zero origin IP exposure.
+
+### Live Turnstile and OTP verification
+
+Set Worker `TURNSTILE_SITE_KEY` to your public widget site key and `TURNSTILE_SECRET_KEY` to its matching private secret. Register the Pages/custom hostname in the Turnstile widget settings. `/api/auth/config` exposes only the public site key; the secret stays in Worker bindings. The browser loads Cloudflare's explicit widget when the authentication modal opens, disables Send OTP until verified, and resets the one-use token after every send attempt, including failed requests. Expired tokens and load/widget failures require a fresh verification; the modal provides a retry button. Only `APP_ENV=local` together with `TURNSTILE_MODE=mock` uses the mock token. Production always requires a real widget, even if mock mode was accidentally left configured.
+
+OTP verification reserves each attempt atomically before contacting the provider. All admitted attempts, including provider errors, count toward the five-attempt cap. An exhausted challenge can remain `PENDING` while admitted requests finish: `attempts >= max_attempts` prevents further admission without prematurely rejecting an already-admitted valid response. Failed responses never rewrite terminal status, and successful responses must still be unexpired at consumption.
