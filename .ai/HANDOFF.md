@@ -99,3 +99,16 @@
 - User authorized committing the reviewed 19 files on codex/integrate-worker-pages using the agreed message. Scope includes Worker/web fixes, regression tests, example configuration, setup documentation and review/handoff records. This entry is included in that commit.
 - Pre-commit branch and file inventory match the reviewed scope; whitespace check passed. Final-review evidence above: 47 tests and typecheck passed, audit zero vulnerabilities; original pages/history retained. No application edits since review.
 - Commit operation is local only. Push, merge and deployment remain unauthorized. Real SMS/live Turnstile validation remains pending as documented above.
+
+## 2026-12-06 — Codex: push fixes and update PR #1
+
+- User authorized pushing codex/integrate-worker-pages and updating PR #1. Pushed f329bce559edb9516a6d56f54cee83041b71db5a; remote PR head matches. Rewrote PR description to cover integration, all eight fixes, 47 passing tests, zero audit vulnerabilities, actual local D1 smoke checks and remaining live-provider validation limits.
+- GitHub connector was disconnected; used authenticated GitHub CLI for the PR update and status checks. Vercel and Vercel Preview Comments both report SUCCESS on the new head. No GitHub Actions runs exist for this commit; preview checks are not backend CI.
+- Modified only .ai/HANDOFF.md for this task's local record; left this new entry uncommitted. No merge or manual deployment performed. Existing Vercel integration automatically produced a preview after the authorized push. Real SMS/live Turnstile validation remains pending.
+
+## 2026-12-06 — Codex: Worker CI for PR #1
+
+- Added .github/workflows/ci.yml for pull requests targeting main and pushes to main. Runs npm ci, npm run typecheck and npm test on Ubuntu with Node 24.15.0, matching the locally verified runtime and supporting node:sqlite regression tests.
+- Uses commit-pinned official checkout/setup-node actions, npm lockfile cache, read-only contents permission, disabled persisted Git credentials, a ten-minute timeout and cancellation of superseded runs. No secrets or deployment steps. The user requested CI on PR #1; the workflow will be committed/pushed to its existing branch so GitHub can validate it.
+- Modified this handoff while preserving the prior push record. GitHub execution results will be recorded after the run completes. No merge or manual deployment is included; the existing Vercel integration may generate another automatic preview on push.
+- Pre-push local verification: clean npm ci succeeded with zero vulnerabilities, typecheck passed and all 47 tests passed. Workflow reviewed for trigger, permissions, pinned actions, runtime and command scope.
