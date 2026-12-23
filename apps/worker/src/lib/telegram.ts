@@ -1,3 +1,4 @@
+import { AppError } from '../db/helpers.ts';
 import type { Env } from '../types.ts';
 import {
   hmacSha256Hex,
@@ -33,7 +34,7 @@ export interface TelegramLoginWidgetPayload {
 export async function verifyTelegramMiniAppInitData(
   initData: string,
   botToken: string,
-  maxAgeSeconds = 86400
+  maxAgeSeconds = 900
 ): Promise<VerifiedTelegramUser | null> {
   const params = new URLSearchParams(initData);
   const hash = params.get('hash');
@@ -41,7 +42,7 @@ export async function verifyTelegramMiniAppInitData(
   if (!hash || !authDateStr) return null;
 
   const authDate = Number(authDateStr);
-  if (!Number.isFinite(authDate) || nowSeconds() - authDate > maxAgeSeconds) {
+  if (!Number.isFinite(authDate) || authDate > nowSeconds() + 60) {
     return null;
   }
 
@@ -58,6 +59,10 @@ export async function verifyTelegramMiniAppInitData(
   const computedHash = await hmacSha256Hex(secretKey, dataCheckString);
   if (!timingSafeEqualStr(computedHash.toLowerCase(), hash.toLowerCase())) {
     return null;
+  }
+
+  if (nowSeconds() - authDate > maxAgeSeconds) {
+    throw new AppError(401, 'TG_PROOF_EXPIRED', 'Reopen the Mini App to refresh Telegram authorization');
   }
 
   const userJson = params.get('user');
@@ -94,7 +99,7 @@ export async function verifyTelegramLoginWidget(
 ): Promise<VerifiedTelegramUser | null> {
   if (!payload || !payload.id || !payload.auth_date || !payload.hash) return null;
   const authDate = Number(payload.auth_date);
-  if (!Number.isFinite(authDate) || nowSeconds() - authDate > maxAgeSeconds) {
+  if (!Number.isFinite(authDate) || authDate > nowSeconds() + 60 || nowSeconds() - authDate > maxAgeSeconds) {
     return null;
   }
 
@@ -169,9 +174,9 @@ export async function sendTelegramMessage(
     console.log(`[MOCK TG sendMessage] chat=${chatId} text=${text}`);
     return;
   }
-  if (!env.TG_BOT_TOKEN) return;
+  if (!env.TG_BOT_TOKEN) throw new Error('Bot configuration missing');
 
-  await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/sendMessage`, {
+  const response = await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/sendMessage`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -181,4 +186,7 @@ export async function sendTelegramMessage(
       reply_markup: replyMarkup,
     }),
   });
+  if (!response.ok || !(await response.json() as { ok?: boolean }).ok) {
+    throw new Error('Telegram delivery failed');
+  }
 }

@@ -14,6 +14,16 @@ import type { UserRow } from '../types.ts';
 
 export const authRoutes = new Hono<AppContextEnv>();
 
+authRoutes.use('/otp/*', async (c, next) => {
+  const env = c.env;
+  if (env.APP_ENV !== 'local' && (
+    !['twilio_verify', 'webhook', 'whatsapp_reserved'].includes(env.SMS_PROVIDER) ||
+    env.ALLOW_MOCK_OTP === 'true' || env.TURNSTILE_MODE !== 'real' ||
+    !env.TURNSTILE_SECRET_KEY || !env.TURNSTILE_SITE_KEY
+  )) throw new AppError(503, 'OTP_CONFIG_MISSING', 'Phone verification unavailable');
+  await next();
+});
+
 authRoutes.get('/config', (c) => {
   return c.json({
     appEnv: c.env.APP_ENV || 'local',
@@ -21,7 +31,7 @@ authRoutes.get('/config', (c) => {
     turnstileMode: c.env.TURNSTILE_MODE || 'mock',
     turnstileSiteKey: c.env.TURNSTILE_SITE_KEY || '',
     tgApiMode: c.env.TG_API_MODE || 'mock',
-    tgBotUsername: c.env.TG_BOT_USERNAME || 'YourGrowthBot',
+    tgBotUsername: c.env.TG_BOT_USERNAME === 'YourGrowthBot' ? '' : c.env.TG_BOT_USERNAME || '',
     tgChannelUrl: c.env.TG_CHANNEL_URL || 'https://t.me/your_official_channel',
   });
 });

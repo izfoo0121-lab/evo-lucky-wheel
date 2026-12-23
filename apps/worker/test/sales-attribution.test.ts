@@ -50,12 +50,12 @@ test('restored visits retain original expiry rather than extending on page load'
 });
 test('failed resend preserves original OTP and binds verification to its original phone', async () => {
   const otp = createOtpLifecycle();
-  assert.throws(() => otp.forPhone('+14155550199'), /发送/);
+  assert.throws(() => otp.forPhone('+14155550199'), /Minta kod SMS/);
   await otp.send('+14155550199', async () => ({ challengeId: 'original' }));
   for (const reason of ['rate limited', 'network failure']) {
     await assert.rejects(otp.send('+14155550200', async () => { throw Error(reason); }), new RegExp(reason));
     assert.deepEqual(otp.forPhone('+14155550199'), { challengeId: 'original', phone: '+14155550199' });
-    assert.throws(() => otp.forPhone('+14155550200'), /手机号已更改/);
+    assert.throws(() => otp.forPhone('+14155550200'), /Nombor telefon telah berubah/);
   }
 });
 test('successful resend replaces challenge and phone only after the response arrives', async () => {
@@ -66,5 +66,5 @@ test('successful resend replaces challenge and phone only after the response arr
   assert.equal(otp.forPhone('+14155550199').challengeId, 'original');
   finish({ challengeId: 'replacement' }); await pending;
   assert.deepEqual(otp.forPhone('+14155550200'), { challengeId: 'replacement', phone: '+14155550200' });
-  assert.throws(() => otp.forPhone('+14155550199'), /手机号已更改/);
+  assert.throws(() => otp.forPhone('+14155550199'), /Nombor telefon telah berubah/);
 });

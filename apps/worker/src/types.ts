@@ -38,6 +38,7 @@ export interface UserRow {
   referred_by_user_id: string | null;
   attribution_source: string | null;
   spin_tickets: number;
+  pending_guest_id?: string | null;
   tg_channel_verified: number;
   status: 'ACTIVE' | 'SUSPENDED';
   created_at: number;

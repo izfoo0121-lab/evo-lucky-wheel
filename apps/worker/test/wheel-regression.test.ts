@@ -57,6 +57,7 @@ test('different-key concurrent spins cannot oversell final unit', async () => {
 test('same guest fingerprint reserves and claims only once under concurrency', async () => {
   const { env, db, sqlite } = setup();
   try {
+    sqlite.exec("UPDATE users SET intro_available = 1, spin_tickets = spin_tickets + 1 WHERE id='user_demo_ref'");
     const input={guestFingerprint:'guest-test-123',ip:null};
     const [a,b]=await Promise.all([guestTrialSpin(env,input),guestTrialSpin(env,input)]);
     assert.equal(a.claimToken,b.claimToken);
@@ -73,6 +74,7 @@ test('same guest fingerprint reserves and claims only once under concurrency', a
 test('guest claim reward failure rolls back hold and can be retried', async () => {
   const { env, db, sqlite } = setup();
   try {
+    sqlite.exec("UPDATE users SET intro_available = 1, spin_tickets = spin_tickets + 1 WHERE id='user_demo_ref'");
     const g=await guestTrialSpin(env,{guestFingerprint:'guest-failure',ip:null});
     sqlite.exec("CREATE TRIGGER fail_coupon BEFORE INSERT ON coupons BEGIN SELECT RAISE(ABORT, 'injected coupon failure'); END");
     await assert.rejects(claimGuestSpinIfPresent(db,'user_demo_ref',g.claimToken), /injected/);
@@ -159,6 +161,7 @@ test('expiry status failure rolls back inventory release and retries exactly onc
 test('guest reward replay is actor-scoped and cannot replay as an authenticated spin', async () => {
   const { env, db, sqlite } = setup();
   try {
+    sqlite.exec("UPDATE users SET intro_available = 1, spin_tickets = spin_tickets + 1 WHERE id='user_demo_ref'");
     const guest=await guestTrialSpin(env,{guestFingerprint:'guest-replay-owner',ip:null});
     const original=await claimGuestSpinIfPresent(db,'user_demo_ref',guest.claimToken);
     assert.deepEqual(await claimGuestSpinIfPresent(db,'user_demo_ref',guest.claimToken), original);

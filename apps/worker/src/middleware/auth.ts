@@ -29,6 +29,9 @@ export const requireUserAuth = createMiddleware<AppContextEnv>(async (c, next) =
   if (!claims || claims.role !== 'user') {
     throw new AppError(401, 'INVALID_TOKEN', 'Session expired or invalid');
   }
+  const member = await c.env.DB.prepare("SELECT id FROM users WHERE id = ? AND phone_e164 IS NOT NULL AND status = 'ACTIVE'")
+    .bind(claims.sub).first();
+  if (!member) throw new AppError(401, 'INVALID_TOKEN', 'Active phone membership required');
   c.set('userId', claims.sub);
   await next();
 });

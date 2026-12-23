@@ -34,3 +34,14 @@ test('switching access forms keeps first-time password required and configured p
     assert.equal(f.get('salesPassword').required, !passwordConfigured);
   }
 });
+
+test('admin errors stay in Chinese even when the server returns English', () => {
+  const message = runInNewContext(source + '\nadminErrorText;', {
+    document: { getElementById: () => ({ addEventListener() {} }) }, window: { addEventListener() {} },
+  });
+  assert.match(message({ code: 'ADMIN_FORBIDDEN' }), /管理密钥/);
+  assert.match(message({ code: 'INVALID_QUOTA' }), /额度/);
+  assert.match(message({ code: 'SALES_CODE_EXISTS' }), /已存在/);
+  assert.equal(message({ code: 'UNKNOWN', message: 'Internal server error' }), '请求失败，请稍后重试。');
+  assert.match(message({ name: 'TypeError', message: 'Failed to fetch' }), /网络/);
+});

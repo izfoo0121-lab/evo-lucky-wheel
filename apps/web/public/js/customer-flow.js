@@ -1,7 +1,17 @@
+export function memberTitle(action, response) {
+  switch (action) {
+    case 'otp': return response?.isNewMember ? 'Pendaftaran berjaya' : 'Selamat kembali!';
+    case 'login': return 'Selamat kembali!';
+    case 'bind': return 'Akaun Telegram berjaya dipautkan!';
+    case 'recover': return 'Hadiah berjaya dituntut!';
+    default: return 'Keahlian EVO Club';
+  }
+}
+
 export function prizeLabel(prize, index = -1) {
-  if (prize?.prizeType === 'TICKET_BONUS') return '额外抽奖机会';
-  if (prize?.prizeType === 'NONE') return '谢谢参与';
-  return index >= 0 ? `幸运奖 ${index + 1}` : '幸运奖';
+  if (prize?.prizeType === 'TICKET_BONUS') return 'Putaran bonus';
+  if (prize?.prizeType === 'NONE') return 'Terima kasih';
+  return index >= 0 ? `Hadiah ${index + 1}` : 'Hadiah';
 }
 
 export function wheelTarget(current, index, count) {
@@ -19,37 +29,87 @@ export async function loadCustomerSetup(api) {
   return {
     config: auth.value,
     prizes,
-    wheelError: wheel.status === 'rejected' ? wheel.reason : prizes.length ? null : new Error('转盘暂未开放。'),
+    wheelError: wheel.status === 'rejected' ? wheel.reason : prizes.length ? null : new Error('Roda belum dibuka.'),
   };
 }
 
-// Only phone authentication and wheel APIs belong to this customer journey.
+// Only OTP verification may claim the pending trial.
+export function miniAppTrialStorage(session) {
+  // Keep trial state across refreshes in this tab. Never reuse a stored login.
+  const allowed = key => key.startsWith('tgg_guest_') || key.startsWith('club_spin:');
+  return {
+    getItem: key => allowed(key) ? session?.getItem('club:' + key) : null,
+    setItem: (key, value) => { if (allowed(key)) session?.setItem('club:' + key, value); },
+    removeItem: key => session?.removeItem('club:' + key),
+  };
+}
+
 export function createCustomerFlow({ api, storage }) {
   const read = (key) => { try { return storage?.getItem(key) || ''; } catch { return ''; } };
   const write = (key, value) => { try { if (value) storage?.setItem(key, value); else storage?.removeItem(key); } catch { /* Continue in memory when storage is unavailable. */ } };
-  const state = { token: read('tgg_user_token'), user: null, complete: false, pending: null };
+  const state = { token: read('tgg_user_token'), user: null, complete: false, pending: null, trialExpired: false };
   let epoch = 0;
   let refreshSequence = 0;
+  const spinSlot = () => 'club_spin:' + state.user.id;
   let pendingSpinKey = '';
+  function recoveryKey() {
+    return state.user ? pendingSpinKey || read(spinSlot()) : '';
+  }
+  function expireTrial() {
+    if (!state.pending?.expiresAt || Date.now() < state.pending.expiresAt * 1000) return false;
+    clearPending();
+    state.trialExpired = true;
+    return true;
+  }
   function clearPending() {
     state.pending = null;
-    for (const key of ['tgg_guest_claim_token', 'tgg_guest_claim_prize', 'tgg_guest_claim_title']) write(key, '');
+    for (const key of ['tgg_guest_claim_token', 'tgg_guest_claim_prize', 'tgg_guest_claim_title', 'tgg_guest_sales', 'tgg_guest_expiry']) write(key, '');
   }
   if (state.token) clearPending();
   else if (read('tgg_guest_claim_token')) {
     let prize = null;
     try { prize = JSON.parse(read('tgg_guest_claim_prize')); } catch { /* Legacy title is intentionally not displayed. */ }
-    state.pending = { claimToken: read('tgg_guest_claim_token'), prize };
+    state.pending = { salesCode: read('tgg_guest_sales'), claimToken: read('tgg_guest_claim_token'),
+      expiresAt: Number(read('tgg_guest_expiry')), prize };
+    expireTrial();
   }
   function signOut() {
-    epoch++; pendingSpinKey = '';
+    epoch++; pendingSpinKey = ''; state.trialExpired = false;
     state.token = ''; state.user = null; state.complete = false;
     write('tgg_user_token', ''); clearPending();
   }
   return {
     state,
     signOut,
+    expireTrial,
+    hasUnresolvedSpin: () => Boolean(recoveryKey()),
+    salesCode(visit) {
+      expireTrial();
+      // Viewing an already delivered result is not another acquisition.
+      if (state.pending?.claimed) return '';
+      return state.pending?.salesCode || visit.getCode();
+    },
     async restore() {
+      // A lost OTP response can leave a completed claim in either browser cache.
+      if (state.pending) {
+        const trial = state.pending;
+        const result = await api('/api/wheel/guest-status', { method: 'POST', body: { claimToken: trial.claimToken } });
+        if (state.pending !== trial) return;
+        if (result.claimed) {
+          // Keep only the opaque reference until the phone owner signs in.
+          state.pending = { claimed: true, claimToken: trial.claimToken, prize: null, salesCode: '', expiresAt: 0 };
+          for (const key of ['tgg_guest_claim_prize', 'tgg_guest_claim_title', 'tgg_guest_sales', 'tgg_guest_expiry']) write(key, '');
+          state.trialExpired = false;
+          return;
+        }
+        if (result.salesCode !== undefined) {
+          trial.salesCode = result.salesCode || '';
+          write('tgg_guest_sales', trial.salesCode);
+        }
+        trial.expiresAt = result.expiresAt || 1;
+        write('tgg_guest_expiry', String(trial.expiresAt));
+      }
+      expireTrial();
       if (!state.token) return;
       const version = epoch;
       const sequence = ++refreshSequence;
@@ -65,34 +125,112 @@ export function createCustomerFlow({ api, storage }) {
       }
     },
     async verify(challenge, code) {
+      expireTrial();
       const version = epoch;
-      const response = await api('/api/auth/otp/verify', { method: 'POST', body: {
-        challengeId: challenge.challengeId, phone: challenge.phone, code,
-        guestClaimToken: state.pending?.claimToken || undefined,
-      } });
+      // The server may commit while the browser is offline. A local timer cannot
+      // decide expiry until the request is rejected or the claim is checked again.
+      const trial = state.pending;
+      const deadline = trial?.expiresAt;
+      if (deadline) {
+        trial.expiresAt = 0;
+        write('tgg_guest_expiry', '');
+      }
+      let response;
+      try {
+        response = await api('/api/auth/otp/verify', { method: 'POST', body: {
+          challengeId: challenge.challengeId, phone: challenge.phone, code,
+          guestClaimToken: trial?.claimToken || undefined,
+        } });
+      } catch (error) {
+        if (trial && state.pending === trial && !trial.claimed) {
+          if (deadline && error.status >= 400 && error.status < 500 &&
+              !['OTP_ALREADY_USED', 'OTP_CONCURRENT_USE'].includes(error.code)) {
+            trial.expiresAt = deadline;
+            write('tgg_guest_expiry', String(deadline));
+          } else {
+            trial.uncertain = true;
+          }
+        }
+        throw error;
+      }
       if (version !== epoch) return null;
       state.token = response.token; state.user = response.user;
       state.complete = Boolean(response.user?.phoneE164);
       write('tgg_user_token', response.token);
       // A successful auth response has processed the claim, including expired/already-used claims.
-      clearPending(); epoch++; pendingSpinKey = '';
+      clearPending(); state.trialExpired = false; epoch++; pendingSpinKey = '';
       return response;
     },
-    async spin(fingerprint) {
+    async telegram(initData, bind) {
+      expireTrial();
+      if (!initData || state.pending || (bind ? !state.complete : state.token)) {
+        throw new Error('Sahkan nombor telefon di halaman ini dahulu.');
+      }
       const version = epoch;
-      const token = state.token;
-      if (token && !state.user) throw new Error('请先重试加载账号。');
-      if (!token && state.pending) throw new Error('请先验证手机号，完成本次抽奖。');
+      const response = await api('/api/auth/telegram/' + (bind ? 'bind' : 'miniapp'), {
+        method: 'POST', token: state.token || undefined, body: { initData },
+      });
+      if (version !== epoch) return;
+      if (!response.user?.phoneE164 || (bind && response.user.id !== state.user.id)) {
+        throw new Error('Butiran ahli tidak sepadan.');
+      }
+      epoch++; refreshSequence++;
+      if (!bind) state.token = response.token;
+      state.user = response.user;
+      state.trialExpired = false;
+      state.complete = true;
+    },
+    async recoverGuest() {
+      if (!state.user?.pendingGuestReward) return null;
+      const version = epoch;
+      const response = await api('/api/wheel/recover-guest', { method: 'POST', token: state.token });
+      if (version !== epoch || response.user.id !== state.user.id) return null;
       refreshSequence++;
-      if (token && !pendingSpinKey) pendingSpinKey = crypto.randomUUID();
-      const response = token
-        ? await api('/api/wheel/spin', { method: 'POST', token, headers: { 'Idempotency-Key': pendingSpinKey } })
-        : await api('/api/wheel/guest-spin', { method: 'POST', body: { guestFingerprint: fingerprint, utmSource: 'h5' } });
-      if (version !== epoch) return null;
-      if (token) { refreshSequence++; state.user.spinTickets = response.remainingTickets; pendingSpinKey = ''; }
-      else {
+      state.user = response.user;
+      state.trialExpired = false;
+      return response.claimedReward;
+    },
+    async spin(fingerprint, salesCode = '') {
+      const version = epoch;
+      expireTrial();
+      const token = state.token;
+      if (token && !state.user) throw new Error('Muat semula akaun dahulu.');
+      if (!token && state.pending) throw new Error('Sahkan nombor telefon untuk melengkapkan putaran ini.');
+      refreshSequence++;
+      let response;
+      if (token) {
+        if (state.user.pendingGuestReward) throw new Error('Tuntut hadiah percubaan dahulu.');
+        const slot = spinSlot();
+        const key = recoveryKey() || crypto.randomUUID();
+        write(slot, key);
+        // Storage may reject writes silently. Do not spend a ticket without a durable retry key.
+        if (read(slot) !== key) throw new Error('Putaran tidak dapat disimpan. Baki putaran tidak ditolak. Benarkan storan pelayar atau kosongkan ruang dan cuba lagi.');
+        pendingSpinKey = key;
+        const finish = () => {
+          if (read(slot) === key) write(slot, '');
+          if (pendingSpinKey === key) pendingSpinKey = '';
+        };
+        try {
+          response = await api('/api/wheel/spin', { method: 'POST', token, headers: { 'Idempotency-Key': key } });
+        } catch (error) {
+          // Keep uncertain requests through timeouts, logout, and page reload.
+          if (['NO_SPIN_TICKETS', 'IDEMPOTENCY_CONFLICT'].includes(error.code)) finish();
+          throw error;
+        }
+        if (version !== epoch) return null;
+        refreshSequence++;
+        state.trialExpired = false;
+        state.user.spinTickets = response.remainingTickets;
+        finish();
+      } else {
+        response = await api('/api/wheel/guest-spin', { method: 'POST', body: { guestFingerprint: fingerprint, salesCode: salesCode || undefined, utmSource: 'h5' } });
+        if (version !== epoch) return null;
+        state.trialExpired = false;
+        write('tgg_guest_expiry', String(response.expiresAt || ''));
         const { id, code, prizeType } = response.prize;
-        state.pending = { claimToken: response.claimToken, prize: { id, code, prizeType } };
+        if (response.salesCode !== undefined) salesCode = response.salesCode || '';
+        write('tgg_guest_sales', salesCode);
+        state.pending = { salesCode, expiresAt: response.expiresAt, claimToken: response.claimToken, prize: { id, code, prizeType } };
         write('tgg_guest_claim_token', response.claimToken);
         write('tgg_guest_claim_prize', JSON.stringify(state.pending.prize));
       }

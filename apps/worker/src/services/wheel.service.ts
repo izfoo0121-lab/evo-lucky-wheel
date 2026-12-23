@@ -1,3 +1,4 @@
+import { normalizeSalesCode } from './salesman.service.ts';
 import { AppError } from '../db/helpers.ts';
 import { nowSeconds, randomCode, randomId, secureRandomInt } from '../lib/crypto.ts';
 import { consumeRateLimit } from '../lib/rate-limit.ts';
@@ -39,7 +40,7 @@ export async function reclaimExpiredGuestHolds(db: D1Database): Promise<number> 
   const expired = await db
     .prepare(
       `SELECT id, prize_id FROM guest_spin_claims
-       WHERE status = 'PENDING_AUTH' AND expires_at <= ?
+       WHERE status = 'PENDING_AUTH' AND expires_at <= ? AND NOT EXISTS (SELECT 1 FROM users WHERE pending_guest_id = guest_spin_claims.id)
        LIMIT 50`
     )
     .bind(now)
@@ -50,10 +51,10 @@ export async function reclaimExpiredGuestHolds(db: D1Database): Promise<number> 
     const results = await db.batch([
       db.prepare(`UPDATE wheel_prizes SET stock_reserved = MAX(0, stock_reserved - 1)
         WHERE id = ? AND EXISTS (SELECT 1 FROM guest_spin_claims
-          WHERE id = ? AND status = 'PENDING_AUTH' AND expires_at <= ?)`)
+          WHERE id = ? AND status = 'PENDING_AUTH' AND expires_at <= ? AND NOT EXISTS (SELECT 1 FROM users WHERE pending_guest_id = guest_spin_claims.id))`)
         .bind(row.prize_id, row.id, now),
       db.prepare(`UPDATE guest_spin_claims SET status = 'EXPIRED'
-        WHERE id = ? AND status = 'PENDING_AUTH' AND expires_at <= ?`).bind(row.id, now),
+        WHERE id = ? AND status = 'PENDING_AUTH' AND expires_at <= ? AND NOT EXISTS (SELECT 1 FROM users WHERE pending_guest_id = guest_spin_claims.id)`).bind(row.id, now),
     ]);
     reclaimed += results[1]!.meta.changes;
   }
@@ -166,6 +167,14 @@ async function readSpin(db: D1Database, key: string, userId: string, guestClaimI
   } : null } satisfies ClaimedRewardSummary;
 }
 
+// Read only after phone verification. The guest deadline no longer applies to delivered rewards.
+export async function previousGuestReward(db: D1Database, userId: string) {
+  const claim = await db.prepare(`SELECT id FROM guest_spin_claims
+    WHERE claimed_user_id = ? AND status = 'CLAIMED' ORDER BY created_at DESC LIMIT 1`)
+    .bind(userId).first<{ id: string }>();
+  return claim ? readSpin(db, `guest_claim:${claim.id}`, userId, claim.id) : null;
+}
+
 async function remainingTickets(db: D1Database, userId: string): Promise<number> {
   const user = await db.prepare('SELECT spin_tickets FROM users WHERE id = ?').bind(userId)
     .first<Pick<UserRow, 'spin_tickets'>>();
@@ -174,12 +183,13 @@ async function remainingTickets(db: D1Database, userId: string): Promise<number>
 
 /**
  * Guest trial spin ("先试玩转盘，领奖再验证"):
- * Atomically reserves prize stock for 30 minutes until the guest completes OTP/TG verification.
+ * Atomically reserves prize stock for 30 minutes until the guest completes phone verification.
  */
 export async function guestTrialSpin(
   env: Env,
   input: {
     guestFingerprint: string;
+    salesCode?: string;
     refCode?: string;
     utmSource?: string;
     ip: string | null;
@@ -198,20 +208,25 @@ export async function guestTrialSpin(
   }
 
   const readExisting = async () => {
-    const existing = await env.DB.prepare(`SELECT g.claim_token, g.status, g.expires_at, p.*
+    const existing = await env.DB.prepare(`SELECT g.claim_token, g.status, g.expires_at, p.*,
+      (SELECT code FROM salesmen WHERE id = g.salesman_id) AS sales_code
       FROM guest_spin_claims g JOIN wheel_prizes p ON p.id = g.prize_id
       WHERE g.guest_fingerprint = ? AND (g.status = 'CLAIMED'
         OR (g.status = 'PENDING_AUTH' AND g.expires_at > ?))
       ORDER BY g.created_at DESC LIMIT 1`).bind(fp, nowSeconds())
-      .first<WheelPrizeRow & { claim_token: string; status: string; expires_at: number }>();
+      .first<WheelPrizeRow & { claim_token: string; status: string; expires_at: number; sales_code: string | null }>();
     if (existing?.status === 'CLAIMED') {
       throw new AppError(409, 'GUEST_ALREADY_CLAIMED', 'Trial spin already claimed; please sign in to spin more');
     }
     return existing ? { claimToken: existing.claim_token, expiresAt: existing.expires_at,
-      alreadySpun: true, prize: prizeSummary(existing) } : null;
+      alreadySpun: true, salesCode: existing.sales_code, prize: prizeSummary(existing) } : null;
   };
   const existing = await readExisting();
   if (existing) return existing;
+  // Only persist a real seller, including a disabled one whose attribution cannot be transferred.
+  const seller = input.salesCode ? await env.DB.prepare('SELECT id, code FROM salesmen WHERE code = ?')
+    .bind(normalizeSalesCode(input.salesCode)).first<{ id: string; code: string }>() : null;
+  const salesCode = seller?.code ?? null;
   await reclaimExpiredGuestHolds(env.DB);
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
@@ -222,20 +237,21 @@ export async function guestTrialSpin(
       const expiresAt = now + 1800;
       const results = await env.DB.batch([
         env.DB.prepare(`INSERT INTO guest_spin_claims
-          (id, claim_token, guest_fingerprint, prize_id, referrer_code, utm_source, status, expires_at, created_at)
-          SELECT ?, ?, ?, id, ?, ?, 'PENDING_AUTH', ?, ? FROM wheel_prizes
+          (id, claim_token, guest_fingerprint, prize_id, referrer_code, utm_source, status, expires_at, created_at, salesman_id)
+          SELECT ?, ?, ?, id, ?, ?, 'PENDING_AUTH', ?, ?, ?
+          FROM wheel_prizes
           WHERE id = ? AND is_active = 1 AND weight > 0
             AND (stock_total IS NULL OR stock_used + stock_reserved < stock_total)
             AND NOT EXISTS (SELECT 1 FROM guest_spin_claims WHERE guest_fingerprint = ?
               AND (status = 'CLAIMED' OR (status = 'PENDING_AUTH' AND expires_at > ?)))`)
           .bind(claimId, claimToken, fp, input.refCode?.trim().toUpperCase() || null,
-            input.utmSource || null, expiresAt, now, candidate.id, fp, now),
+            input.utmSource || null, expiresAt, now, seller?.id ?? null, candidate.id, fp, now),
         env.DB.prepare(`UPDATE wheel_prizes SET stock_reserved = stock_reserved + 1
           WHERE id = ? AND EXISTS (SELECT 1 FROM guest_spin_claims WHERE id = ?)`)
           .bind(candidate.id, claimId),
       ]);
       if (results[0]!.meta.changes) {
-        return { claimToken, expiresAt, alreadySpun: false, prize: prizeSummary(candidate) };
+        return { claimToken, expiresAt, alreadySpun: false, salesCode, prize: prizeSummary(candidate) };
       }
     } catch (error) {
       const replay = await readExisting();
@@ -251,7 +267,8 @@ export async function guestTrialSpin(
 export async function claimGuestSpinIfPresent(
   db: D1Database,
   userId: string,
-  claimToken?: string
+  claimToken?: string,
+  requireReservation = false
 ): Promise<ClaimedRewardSummary | null> {
   if (!claimToken) return null;
   const claim = await db.prepare('SELECT * FROM guest_spin_claims WHERE claim_token = ?')
@@ -262,7 +279,7 @@ export async function claimGuestSpinIfPresent(
   if (claim.status === 'CLAIMED') {
     return claim.claimed_user_id === userId ? readSpin(db, key, userId, claim.id) : null;
   }
-  if (claim.status !== 'PENDING_AUTH' || claim.expires_at <= nowSeconds()) return null;
+  if (claim.status !== 'PENDING_AUTH') return null;
   const prize = await db.prepare('SELECT * FROM wheel_prizes WHERE id = ?')
     .bind(claim.prize_id).first<WheelPrizeRow>();
   if (!prize) return null;
@@ -272,8 +289,19 @@ export async function claimGuestSpinIfPresent(
   const results = await db.batch([
     db.prepare(`INSERT INTO wheel_spins (id, user_id, guest_claim_id, prize_id, idempotency_key, created_at)
       SELECT ?, ?, id, prize_id, ?, ? FROM guest_spin_claims
-      WHERE id = ? AND status = 'PENDING_AUTH' AND expires_at > ?`)
-      .bind(spinId, userId, key, now, claim.id, now),
+      WHERE id = ? AND status = 'PENDING_AUTH'
+        AND EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND u.phone_e164 IS NOT NULL
+          AND u.status = 'ACTIVE' AND u.intro_available = 1 AND (
+            u.pending_guest_id = guest_spin_claims.id OR
+            (? = 0 AND u.pending_guest_id IS NULL AND expires_at > ? AND NOT EXISTS (
+              SELECT 1 FROM users owner WHERE owner.pending_guest_id = guest_spin_claims.id
+            ))
+          ))
+        AND NOT EXISTS (SELECT 1 FROM guest_spin_claims WHERE claimed_user_id = ? AND status = 'CLAIMED')`)
+      .bind(spinId, userId, key, now, claim.id, userId, Number(requireReservation), now, userId),
+    db.prepare(`UPDATE users SET spin_tickets = spin_tickets - 1, intro_available = 0, pending_guest_id = NULL, updated_at = ?
+      WHERE id = ? AND EXISTS (SELECT 1 FROM wheel_spins WHERE id = ?)`)
+      .bind(now, userId, spinId),
     db.prepare(`UPDATE guest_spin_claims SET status = 'CLAIMED', claimed_user_id = ?
       WHERE id = ? AND EXISTS (SELECT 1 FROM wheel_spins WHERE id = ?)`)
       .bind(userId, claim.id, spinId),
@@ -300,6 +328,9 @@ export async function spinWheelAuthenticated(
   };
   const existing = await replay();
   if (existing) return existing;
+  const owner = await db.prepare('SELECT pending_guest_id FROM users WHERE id = ?')
+    .bind(userId).first<{ pending_guest_id: string | null }>();
+  if (owner?.pending_guest_id) throw new AppError(409, 'GUEST_REWARD_PENDING', 'Claim pending reward first');
   await reclaimExpiredGuestHolds(db);
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
@@ -313,9 +344,9 @@ export async function spinWheelAuthenticated(
         db.prepare(`INSERT INTO wheel_spins (id, user_id, prize_id, idempotency_key, created_at)
           SELECT ?, ?, id, ?, ? FROM wheel_prizes WHERE id = ? AND is_active = 1 AND weight > 0
             AND (stock_total IS NULL OR stock_used + stock_reserved < stock_total)
-            AND EXISTS (SELECT 1 FROM users WHERE id = ? AND spin_tickets > 0)`)
+            AND EXISTS (SELECT 1 FROM users WHERE id = ? AND spin_tickets > 0 AND pending_guest_id IS NULL)`)
           .bind(spinId, userId, idempotencyKey, now, prize.id, userId),
-        db.prepare(`UPDATE users SET spin_tickets = spin_tickets - 1, updated_at = ?
+        db.prepare(`UPDATE users SET spin_tickets = spin_tickets - 1, intro_available = 0, updated_at = ?
           WHERE id = ? AND EXISTS (SELECT 1 FROM wheel_spins WHERE id = ?)`)
           .bind(now, userId, spinId),
         db.prepare(`UPDATE wheel_prizes SET stock_used = stock_used + 1

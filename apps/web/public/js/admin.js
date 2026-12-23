@@ -8,6 +8,25 @@ let detailRequest = 0;
 let loginBusy = false;
 let accessSelected = null, accessSequence = 0, accessSaving = false, grantsSequence = 0, grantOffset = 0;
 const limit = 25;
+function adminErrorText(error) {
+  const messages = {
+    ADMIN_FORBIDDEN: '管理密钥不正确或已失效，请重新输入。',
+    INVALID_ACTIVE_STATUS: '启用状态无效，请刷新后重试。',
+    INVALID_BODY: '提交内容无效，请检查后重试。',
+    INVALID_PAGINATION: '分页参数无效，请刷新后重试。',
+    INVALID_PASSWORD: '密码长度须为 12 至 128 个字符。',
+    INVALID_QUOTA: '发放额度须为 0 至 1,000,000 的整数。',
+    INVALID_SALESMAN_NAME: '销售员姓名须为 1 至 80 个字符。',
+    INVALID_SALES_CODE: '销售员代码须为 3 至 32 位，只能使用英文字母、数字、下划线或连字符。',
+    INVALID_WEBAPP_URL: '活动页地址配置有误，请联系管理员。',
+    SALESMAN_NOT_FOUND: '找不到该销售员，请刷新列表。',
+    SALES_CODE_EXISTS: '销售员代码已存在，请更换代码。',
+    RATE_LIMITED: '操作过于频繁，请稍后重试。',
+  };
+  if (Object.hasOwn(messages, error.code)) return messages[error.code];
+  if (error.name === 'TypeError') return '网络连接失败，请检查网络后重试。';
+  return '请求失败，请稍后重试。';
+}
 function status(message, error = false) { $('status').textContent = message; $('status').classList.toggle('error', error); }
 function request(path = '', options = {}) { return apiRequest(`/api/admin/salesmen${path}`, { ...options, headers: { 'X-Admin-Key': adminKey } }); }
 function cell(row, value) { const el = document.createElement('td'); el.textContent = String(value ?? ''); row.append(el); return el; }
@@ -18,7 +37,7 @@ async function action(control, handler) {
   try { await handler(); } catch (error) {
     if (generation !== session) return;
     if (error.status === 401 || error.status === 403) logout();
-    status(error.message || '请求失败，请重试。', true);
+    status(adminErrorText(error), true);
   } finally { control.disabled = false; }
 }
 function logout() {
@@ -108,7 +127,7 @@ for (const [id, delta] of [['previousBtn', -limit], ['nextBtn', limit]]) {
   $(id).addEventListener('click', async () => {
     const generation = session;
     try { if (selected) await loadDetails(selected, Math.max(0, offset + delta)); }
-    catch (error) { if (generation !== session) return; if (error.status === 401 || error.status === 403) logout(); status(error.message, true); $('detailsSummary').textContent = '加载失败，请重新打开明细。'; }
+    catch (error) { if (generation !== session) return; if (error.status === 401 || error.status === 403) logout(); status(adminErrorText(error), true); $('detailsSummary').textContent = '加载失败，请重新打开明细。'; }
   });
 }
 window.addEventListener('pagehide', logout);
@@ -161,7 +180,7 @@ async function loadGrants(nextOffset = 0) {
     if (generation !== session || sequence !== grantsSequence) return;
     if (error.status === 401 || error.status === 403) logout();
     else $('grantsSummary').textContent = '发券记录加载失败，请点击刷新重试。';
-    status(error.message, true);
+    status(adminErrorText(error), true);
   }
 }
 $('grantFilter').addEventListener('change', () => loadGrants(0));

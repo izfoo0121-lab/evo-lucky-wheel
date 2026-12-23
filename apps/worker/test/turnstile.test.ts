@@ -20,6 +20,7 @@ test('live widget requires token, clears expiry/error and resets after submissio
   const { controller, elements, options, resets } = await setup({ appEnv: 'production', turnstileMode: 'mock', turnstileSiteKey: 'public-sitekey' });
   assert.equal(elements.get('sendOtpBtn')?.disabled, true);
   assert.equal(options.sitekey, 'public-sitekey');
+  assert.equal(options.language, 'ms-my');
   options.callback('real-token');
   assert.equal(elements.get('sendOtpBtn')?.disabled, false);
   assert.equal(controller.takeToken(), 'real-token');

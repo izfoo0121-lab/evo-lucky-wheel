@@ -53,8 +53,8 @@ export function createOtpLifecycle() {
       return response;
     },
     forPhone(phone) {
-      if (!challenge) throw new Error('请先发送验证码。');
-      if (phone !== challenge.phone) throw new Error('手机号已更改，请重新发送验证码，或恢复原手机号后验证。');
+      if (!challenge) throw new Error('Minta kod SMS dahulu.');
+      if (phone !== challenge.phone) throw new Error('Nombor telefon telah berubah. Minta kod baharu atau gunakan nombor asal untuk pengesahan.');
       return { ...challenge };
     },
   };

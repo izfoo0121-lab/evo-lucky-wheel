@@ -33,7 +33,7 @@ export function createTurnstileController(config, runtime = { window, document }
         function fail() {
           win.clearTimeout(timer);
           script.remove();
-          reject(new Error('Human verification could not load'));
+          reject(new Error('Semakan keselamatan tidak dapat dimuatkan'));
         }
         script.onerror = fail;
         script.onload = () => {
@@ -54,14 +54,14 @@ export function createTurnstileController(config, runtime = { window, document }
     if (busy) return;
     token = '';
     retry.hidden = true;
-    update('Loading human verification…');
+    update('Memuatkan semakan keselamatan…');
     if (mock) {
       token = 'mock-pass';
-      update('Local mock verification');
+      update('Simulasi semakan tempatan');
       return;
     }
     if (!config.turnstileSiteKey) {
-      invalidate('Human verification is not configured');
+      invalidate('Semakan keselamatan belum disediakan');
       return;
     }
     try {
@@ -72,18 +72,19 @@ export function createTurnstileController(config, runtime = { window, document }
       }
       widgetId = win.turnstile.render(doc.getElementById('turnstileWidget'), {
         sitekey: config.turnstileSiteKey,
+        language: 'ms-my',
         size: 'flexible',
         callback(value) {
           token = value;
           retry.hidden = true;
-          update('Verified');
+          update('Semakan berjaya');
         },
-        'expired-callback': () => invalidate('Verification expired. Please retry.'),
-        'error-callback': () => { invalidate('Verification failed. Please retry.'); return true; },
-        'timeout-callback': () => invalidate('Verification timed out. Please retry.'),
+        'expired-callback': () => invalidate('Semakan telah luput. Cuba lagi.'),
+        'error-callback': () => { invalidate('Semakan gagal. Cuba lagi.'); return true; },
+        'timeout-callback': () => invalidate('Masa semakan telah tamat. Cuba lagi.'),
       });
     } catch {
-      invalidate('Cannot load verification. Please retry.');
+      invalidate('Semakan tidak dapat dimuatkan. Cuba lagi.');
     }
   }
 
@@ -91,11 +92,11 @@ export function createTurnstileController(config, runtime = { window, document }
   return {
     init,
     takeToken() {
-      if (busy || !token) throw new Error('Complete human verification first');
+      if (busy || !token) throw new Error('Lengkapkan semakan keselamatan dahulu');
       const value = token;
       token = '';
       busy = true;
-      update('Sending code…');
+      update('Menghantar kod…');
       return value;
     },
     finishSubmission() {
@@ -103,11 +104,11 @@ export function createTurnstileController(config, runtime = { window, document }
       token = '';
       if (mock) {
         token = 'mock-pass';
-        update('Local mock verification');
+        update('Simulasi semakan tempatan');
       } else {
-        update('Complete human verification');
+        update('Lengkapkan semakan keselamatan');
         try { win.turnstile.reset(widgetId); }
-        catch { invalidate('Verification failed. Please retry.'); }
+        catch { invalidate('Semakan gagal. Cuba lagi.'); }
       }
     },
   };

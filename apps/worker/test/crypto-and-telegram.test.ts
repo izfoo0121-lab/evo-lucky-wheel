@@ -93,3 +93,10 @@ test('E.164 phone normalization validates strictly', () => {
   assert.equal(normalizeE164('04155550199'), null);
   assert.equal(normalizeE164('not-a-phone'), null);
 });
+
+test('signed but expired Mini App authorization requires relaunch', async () => {
+  const fields = new URLSearchParams({ auth_date: String(Math.floor(Date.now()/1000) - 901), user: JSON.stringify({ id: 99 }) });
+  const secret = await hmacSha256Raw('WebAppData', BOT_TOKEN);
+  fields.set('hash', await hmacSha256Hex(secret, Array.from(fields, ([k,v]) => k + '=' + v).join('\n')));
+  await assert.rejects(verifyTelegramMiniAppInitData(fields.toString(), BOT_TOKEN), { code: 'TG_PROOF_EXPIRED' });
+});

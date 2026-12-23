@@ -60,7 +60,7 @@ export async function getTasksOverview(env: Env, userId: string) {
       telegramBound: Boolean(user.telegram_id),
       telegramUsername: user.telegram_username,
       verified: user.tg_channel_verified === 1 || Boolean(tgChannelRewarded),
-      rewardTickets: 2,
+      rewardTickets: 0,
       channelId: env.TG_CHANNEL_ID || '@your_official_channel',
       channelUrl: env.TG_CHANNEL_URL || 'https://t.me/your_official_channel',
       botUsername: env.TG_BOT_USERNAME || 'YourGrowthBot',
@@ -202,41 +202,7 @@ export async function verifyTelegramChannelTask(env: Env, userId: string) {
     );
   }
 
-  const now = nowSeconds();
-  const rewardTickets = 2;
-  const ins = await env.DB.prepare(
-    `INSERT OR IGNORE INTO task_completions (id, user_id, task_code, period_key, reward_tickets, meta_json, created_at)
-     VALUES (?, ?, 'TG_CHANNEL_JOIN', 'LIFETIME', ?, ?, ?)`
-  )
-    .bind(
-      randomId('tsk'),
-      userId,
-      rewardTickets,
-      JSON.stringify({ status: membership.status, telegramId: user.telegram_id }),
-      now
-    )
-    .run();
-
-  if (ins.meta.changes) {
-    await env.DB.prepare(
-      'UPDATE users SET tg_channel_verified = 1, spin_tickets = spin_tickets + ?, updated_at = ? WHERE id = ?'
-    )
-      .bind(rewardTickets, now, userId)
-      .run();
-  } else if (user.tg_channel_verified === 0) {
-    await env.DB.prepare('UPDATE users SET tg_channel_verified = 1, updated_at = ? WHERE id = ?')
-      .bind(now, userId)
-      .run();
-  }
-
-  const updated = await env.DB.prepare('SELECT spin_tickets FROM users WHERE id = ?')
-    .bind(userId)
-    .first<{ spin_tickets: number }>();
-
-  return {
-    verified: true,
-    alreadyRewarded: !ins.meta.changes,
-    rewardTicketsGranted: ins.meta.changes ? rewardTickets : 0,
-    spinTickets: updated?.spin_tickets ?? user.spin_tickets,
-  };
+  await env.DB.prepare('UPDATE users SET tg_channel_verified = 1, updated_at = ? WHERE id = ?')
+    .bind(nowSeconds(), userId).run();
+  return { verified: true, rewardTicketsGranted: 0, spinTickets: user.spin_tickets };
 }

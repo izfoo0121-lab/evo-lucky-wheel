@@ -1,5 +1,5 @@
 import { normalizeSalesCode } from './salesman.service.ts';
-import { ensureWalletAccount, AppError } from '../db/helpers.ts';
+import { AppError } from '../db/helpers.ts';
 import {
   normalizeE164,
   nowSeconds,
@@ -20,7 +20,7 @@ import {
 } from '../lib/telegram.ts';
 import { verifyTurnstileToken } from '../lib/turnstile.ts';
 import type { Env, UserRow } from '../types.ts';
-import { claimGuestSpinIfPresent, type ClaimedRewardSummary } from './wheel.service.ts';
+import { claimGuestSpinIfPresent, previousGuestReward, type ClaimedRewardSummary } from './wheel.service.ts';
 
 async function resolveReferrerId(
   db: D1Database,
@@ -60,7 +60,8 @@ export async function sanitizeUser(user: UserRow) {
     displayName: user.display_name,
     referralCode: user.referral_code,
     referredByUserId: user.referred_by_user_id,
-    spinTickets: user.spin_tickets,
+    pendingGuestReward: Boolean(user.pending_guest_id),
+    spinTickets: user.spin_tickets - (user.pending_guest_id ? 1 : 0),
     tgChannelVerified: user.tg_channel_verified === 1,
     createdAt: user.created_at,
   };
@@ -78,9 +79,9 @@ export async function sendOtpChallenge(
   let salesmanId: string | null = null;
   if (input.salesCode !== undefined) {
     const salesCode = normalizeSalesCode(input.salesCode);
-    const salesman = await env.DB.prepare('SELECT id FROM salesmen WHERE code = ? AND is_active = 1').bind(salesCode).first<{ id: string }>();
+    const salesman = await env.DB.prepare('SELECT id, is_active FROM salesmen WHERE code = ?').bind(salesCode).first<{ id: string; is_active: number }>();
     if (!salesman) throw new AppError(400, 'SALESMAN_LINK_INVALID', 'This salesman link is invalid or inactive');
-    salesmanId = salesman.id;
+    salesmanId = salesman.is_active ? salesman.id : null;
   }
 
   const ts = await verifyTurnstileToken(input.turnstileToken, input.ip, env);
@@ -135,6 +136,7 @@ export async function sendOtpChallenge(
   return {
     challengeId,
     phoneE164,
+    salesInactive: input.salesCode !== undefined && !salesmanId,
     provider: sendResult.provider,
     expiresInSeconds: 300,
     debugCode: sendResult.debugCode,
@@ -225,10 +227,11 @@ export async function verifyOtpAndLogin(
   const referralCode = await generateUniqueReferralCode(env.DB);
   const referrerId = await resolveReferrerId(env.DB, input.refCode, userId);
   const verifiedAt = nowSeconds();
+  const claimToken = typeof input.guestClaimToken === 'string' ? input.guestClaimToken.trim() : '';
   const results = await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO users (id, phone_e164, display_name, referral_code, referred_by_user_id, attribution_source, spin_tickets, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, ?, 1, ?, ?
+      `INSERT INTO users (id, phone_e164, display_name, referral_code, referred_by_user_id, attribution_source, spin_tickets, intro_available, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, 1, 1, ?, ?
        WHERE EXISTS (SELECT 1 FROM otp_challenges WHERE id = ? AND status = 'PENDING' AND expires_at > ?)
        ON CONFLICT(phone_e164) DO NOTHING`
     ).bind(userId, phoneE164, `User ${phoneE164.slice(-4)}`, referralCode, referrerId, input.source || 'h5_sms', verifiedAt, verifiedAt, challenge.id, verifiedAt),
@@ -240,15 +243,26 @@ export async function verifyOtpAndLogin(
       `INSERT INTO salesman_acquisitions (user_id, phone_e164, salesman_id, verified_at, challenge_id)
        SELECT u.id, u.phone_e164, s.id, ?, c.id FROM users u
        JOIN otp_challenges c ON c.id = ? AND c.phone_e164 = u.phone_e164
-       JOIN salesmen s ON s.id = c.salesman_id AND s.is_active = 1
+       LEFT JOIN guest_spin_claims g ON g.claim_token = ? AND g.status = 'PENDING_AUTH'
+         AND g.expires_at > ? AND NOT EXISTS (SELECT 1 FROM users WHERE pending_guest_id = g.id)
+       JOIN salesmen s ON s.id = COALESCE(g.salesman_id, c.salesman_id) AND s.is_active = 1
        WHERE u.id = ? AND c.status = 'PENDING' AND c.expires_at > ?`
-    ).bind(verifiedAt, challenge.id, userId, verifiedAt),
+    ).bind(verifiedAt, challenge.id, claimToken, verifiedAt, userId, verifiedAt),
+    // A consumed challenge can never reserve a second guest reward.
+    env.DB.prepare(`UPDATE users SET pending_guest_id = (
+        SELECT g.id FROM guest_spin_claims g
+        WHERE g.claim_token = ? AND g.status = 'PENDING_AUTH' AND g.expires_at > ?
+          AND NOT EXISTS (SELECT 1 FROM users owner WHERE owner.pending_guest_id = g.id)
+      ) WHERE phone_e164 = ? AND status = 'ACTIVE' AND intro_available = 1
+        AND pending_guest_id IS NULL AND EXISTS (
+          SELECT 1 FROM otp_challenges WHERE id = ? AND status = 'PENDING' AND expires_at > ?
+        )`).bind(claimToken, verifiedAt, phoneE164, challenge.id, verifiedAt),
     env.DB.prepare(
       `UPDATE otp_challenges SET status = 'VERIFIED', verified_at = ?
        WHERE id = ? AND status = 'PENDING' AND expires_at > ?`
     ).bind(verifiedAt, challenge.id, verifiedAt),
   ]);
-  if (!results[3]?.meta.changes) {
+  if (!results[4]?.meta.changes) {
     throw new AppError(409, 'OTP_CONCURRENT_USE', 'OTP already consumed or expired');
   }
   // Disabling a salesman after send still permits login but awards no credit.
@@ -259,77 +273,51 @@ export async function verifyOtpAndLogin(
     throw new AppError(403, 'USER_SUSPENDED', 'Account is suspended');
   }
 
-  const claimedReward = await claimGuestSpinIfPresent(env.DB, user.id, input.guestClaimToken);
-  const refreshed = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>();
+  let claimedReward: ClaimedRewardSummary | null = null;
+  let refreshed = user;
+  if (claimToken) {
+    try {
+      claimedReward = await claimGuestSpinIfPresent(env.DB, user.id, claimToken, true);
+      refreshed = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>() ?? user;
+    } catch (error) {
+      if (!user.pending_guest_id) throw error;
+      // Registration committed. The authenticated recovery route can replay delivery.
+      console.warn('Guest reward delivery pending');
+    }
+  }
+  // A fresh browser may have lost the claim token along with the OTP response.
+  // A history lookup must never block a verified login or perform another grant.
+  let previous: ClaimedRewardSummary | null = null;
+  if (!claimToken && !results[0]!.meta.changes && !user.pending_guest_id) {
+    try {
+      previous = await previousGuestReward(env.DB, user.id);
+    } catch {
+      console.warn('Guest reward history unavailable');
+    }
+  }
   const token = await signJwt({ sub: user.id, role: 'user' }, env.JWT_SECRET);
 
   return {
     token,
+    isNewMember: results[0]!.meta.changes === 1,
     user: await sanitizeUser(refreshed ?? user),
     claimedReward,
+    previousGuestReward: previous,
   };
 }
 
-async function upsertTelegramUserAndIssueSession(
-  env: Env,
-  tgUser: VerifiedTelegramUser,
-  options: { refCode?: string; source?: string; guestClaimToken?: string }
-) {
-  const now = nowSeconds();
-  let user = await env.DB.prepare('SELECT * FROM users WHERE telegram_id = ?')
-    .bind(tgUser.id)
-    .first<UserRow>();
-
-  const displayName =
-    [tgUser.firstName, tgUser.lastName].filter(Boolean).join(' ').trim() ||
-    (tgUser.username ? `@${tgUser.username}` : `TG-${tgUser.id.slice(-4)}`);
-
-  if (!user) {
-    const userId = randomId('usr');
-    const referralCode = await generateUniqueReferralCode(env.DB);
-    const effectiveRef = options.refCode || tgUser.startParam?.replace(/^ref_/, '');
-    const referrerId = await resolveReferrerId(env.DB, effectiveRef, userId);
-
-    await env.DB.prepare(
-      `INSERT INTO users (id, telegram_id, telegram_username, display_name, referral_code, referred_by_user_id, attribution_source, spin_tickets, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
-    )
-      .bind(
-        userId,
-        tgUser.id,
-        tgUser.username ?? null,
-        displayName,
-        referralCode,
-        referrerId,
-        options.source || 'telegram',
-        now,
-        now
-      )
-      .run();
-
-    await ensureWalletAccount(env.DB, userId);
-    user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first<UserRow>();
-  } else {
-    await env.DB.prepare(
-      'UPDATE users SET telegram_username = COALESCE(?, telegram_username), updated_at = ? WHERE id = ?'
-    )
-      .bind(tgUser.username ?? null, now, user.id)
-      .run();
-  }
-
+async function loginBoundTelegram(env: Env, tgUser: VerifiedTelegramUser) {
+  const user = await env.DB.prepare('SELECT * FROM users WHERE telegram_id = ?')
+    .bind(tgUser.id).first<UserRow>();
+  // Preserve legacy Telegram-only accounts for manual reconciliation.
+  if (!user) throw new AppError(409, 'TG_PHONE_REQUIRED', 'Verify your phone before linking Telegram');
+  if (!user.phone_e164) throw new AppError(409, 'TG_LEGACY_ACCOUNT', 'Please contact support to link this account');
   if (!user || user.status !== 'ACTIVE') {
     throw new AppError(403, 'USER_SUSPENDED', 'Account is suspended');
   }
 
-  const claimedReward = await claimGuestSpinIfPresent(env.DB, user.id, options.guestClaimToken);
-  const refreshed = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>();
   const token = await signJwt({ sub: user.id, role: 'user' }, env.JWT_SECRET);
-
-  return {
-    token,
-    user: await sanitizeUser(refreshed ?? user),
-    claimedReward,
-  };
+  return { token, user: await sanitizeUser(user) };
 }
 
 export async function loginWithTelegramMiniApp(
@@ -351,7 +339,7 @@ export async function loginWithTelegramMiniApp(
     tgUser = await verifyTelegramMiniAppInitData(input.initData, env.TG_BOT_TOKEN);
   } else if (
     env.TG_API_MODE === 'mock' &&
-    env.APP_ENV !== 'production' &&
+    env.APP_ENV === 'local' &&
     input.mockUserId
   ) {
     tgUser = {
@@ -365,11 +353,7 @@ export async function loginWithTelegramMiniApp(
     throw new AppError(401, 'INVALID_TG_INIT_DATA', 'Telegram initData signature verification failed');
   }
 
-  return upsertTelegramUserAndIssueSession(env, tgUser, {
-    refCode: input.refCode,
-    source: 'tg_mini_app',
-    guestClaimToken: input.guestClaimToken,
-  });
+  return loginBoundTelegram(env, tgUser);
 }
 
 export async function loginWithTelegramWidget(
@@ -387,11 +371,7 @@ export async function loginWithTelegramWidget(
   if (!tgUser) {
     throw new AppError(401, 'INVALID_TG_WIDGET', 'Telegram Login signature verification failed');
   }
-  return upsertTelegramUserAndIssueSession(env, tgUser, {
-    refCode: input.refCode,
-    source: 'tg_login_widget',
-    guestClaimToken: input.guestClaimToken,
-  });
+  return loginBoundTelegram(env, tgUser);
 }
 
 export async function bindTelegramToUser(
@@ -413,7 +393,7 @@ export async function bindTelegramToUser(
     tgUser = await verifyTelegramLoginWidget(input.widgetPayload, env.TG_BOT_TOKEN);
   } else if (
     env.TG_API_MODE === 'mock' &&
-    env.APP_ENV !== 'production' &&
+    env.APP_ENV === 'local' &&
     input.mockUserId
   ) {
     tgUser = {
@@ -427,20 +407,15 @@ export async function bindTelegramToUser(
     throw new AppError(401, 'INVALID_TG_PROOF', 'Invalid Telegram verification payload');
   }
 
-  const conflict = await env.DB.prepare(
-    'SELECT id FROM users WHERE telegram_id = ? AND id != ?'
-  )
-    .bind(tgUser.id, userId)
-    .first();
-  if (conflict) {
-    throw new AppError(409, 'TG_ALREADY_BOUND', 'This Telegram account is already linked to another user');
+  // Both sides of this binding are immutable, including concurrent requests.
+  const result = await env.DB.prepare(`UPDATE OR IGNORE users
+    SET telegram_id = ?, telegram_username = ?, updated_at = ?
+    WHERE id = ? AND status = 'ACTIVE' AND phone_e164 IS NOT NULL
+      AND (telegram_id IS NULL OR telegram_id = ?)`)
+    .bind(tgUser.id, tgUser.username ?? null, nowSeconds(), userId, tgUser.id).run();
+  if (!result.meta.changes) {
+    throw new AppError(409, 'TG_ALREADY_BOUND', 'Binding conflict or phone verification required');
   }
-
-  await env.DB.prepare(
-    'UPDATE users SET telegram_id = ?, telegram_username = ?, updated_at = ? WHERE id = ?'
-  )
-    .bind(tgUser.id, tgUser.username ?? null, nowSeconds(), userId)
-    .run();
 
   const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first<UserRow>();
   if (!updated) throw new AppError(404, 'USER_NOT_FOUND', 'User not found');

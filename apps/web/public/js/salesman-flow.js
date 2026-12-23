@@ -18,26 +18,26 @@ export function createSalesmanFlow({ api, key = () => crypto.randomUUID() }) {
   }
   function clearCustomer() { lookupSequence++; state.customer = null; }
   function newPurchase() {
-    if (state.pending || state.busy) throw Error('上一笔结果尚未确认，请用原单据重试或联系老板核对。');
+    if (state.pending || state.busy) throw Error('The previous result is unconfirmed. Retry with the original reference or ask your manager to check.');
     clearCustomer(); state.receipt = null;
   }
   async function grant(payload) {
-    if (state.busy) throw Error('正在处理中，请稍候。');
-    if (state.receipt && !state.pending) throw Error('本笔已发放，请先开始下一笔。');
+    if (state.busy) throw Error('Processing. Please wait.');
+    if (state.receipt && !state.pending) throw Error('A spin has already been issued. Start the next purchase first.');
     const generation = epoch;
     const retryingUnknownOutcome = Boolean(state.pending);
     if (!state.pending) {
       const memberCode = typeof payload.memberCode === 'string' ? payload.memberCode.trim().toUpperCase() : '';
       const saleReference = typeof payload.saleReference === 'string' ? payload.saleReference.trim().toUpperCase() : '';
-      if (!/^[A-Z0-9_-]{3,64}$/.test(memberCode)) throw Error('会员码格式无效，请重新查找客户。');
-      if (!/^[A-Z0-9][A-Z0-9 _./-]{2,79}$/.test(saleReference)) throw Error('单据须为 3–80 位，以字母或数字开头，可含空格、下划线、点、斜杠和连字符。');
-      if (!Number.isSafeInteger(payload.purchaseQuantity) || payload.purchaseQuantity < 1 || payload.purchaseQuantity > 1000000) throw Error('购买数量须为 1–1000000 的整数。');
+      if (!/^[A-Z0-9_-]{3,64}$/.test(memberCode)) throw Error('Invalid member code. Find the customer again.');
+      if (!/^[A-Z0-9][A-Z0-9 _./-]{2,79}$/.test(saleReference)) throw Error('Enter 3–80 characters starting with a letter or digit. Spaces, underscores, dots, slashes and hyphens are allowed.');
+      if (!Number.isSafeInteger(payload.purchaseQuantity) || payload.purchaseQuantity < 1 || payload.purchaseQuantity > 1000000) throw Error('Enter a whole number from 1 to 1,000,000.');
       state.pending = Object.freeze({ key: key(), body: Object.freeze({ memberCode, saleReference, purchaseQuantity: payload.purchaseQuantity }) });
     }
     const pending = state.pending; state.busy = true;
     try {
       const data = await request('/grants', { method: 'POST', body: pending.body, headers: { 'Idempotency-Key': pending.key } });
-      if (!data.grant?.id) throw Error('未收到完整发券结果，请保留原单据重试。');
+      if (!data.grant?.id) throw Error('Incomplete response. Retry with the original reference.');
       if (generation === epoch) { state.receipt = data.grant; state.pending = null; }
       return data;
     } catch (error) {

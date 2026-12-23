@@ -100,20 +100,19 @@ test('Full E2E MVP flow: guest spin -> OTP verify & claim -> tasks -> agent rede
   assert.equal(share2.json.todayUniqueClicks, 2);
   assert.equal(share2.json.rewardGranted, true);
 
-  // Bind TG (mock nonmember first -> expect 400 CHANNEL_NOT_JOINED, then valid member)
-  await req(
-    env,
-    'POST',
-    '/api/auth/telegram/bind',
-    { mockUserId: 'nonmember_999' },
-    { Authorization: `Bearer ${userToken}` }
-  );
-  const chFail = await req(env, 'POST', '/api/tasks/tg-channel/verify', undefined, {
-    Authorization: `Bearer ${userToken}`,
+  const notJoined = await req(env, 'POST', '/api/auth/otp/send', {
+    phone: '+14155550124', turnstileToken: 'mock-pass',
   });
-  assert.equal(chFail.status, 400);
-  assert.equal(chFail.json.error.code, 'CHANNEL_NOT_JOINED');
+  const second = await req(env, 'POST', '/api/auth/otp/verify', {
+    phone: '+14155550124', challengeId: notJoined.json.challengeId, code: env.MOCK_OTP_CODE,
+  });
+  const secondSession = { Authorization: 'Bearer ' + second.json.token };
+  await req(env, 'POST', '/api/auth/telegram/bind', { mockUserId: 'nonmember_999' }, secondSession);
+  const rejected = await req(env, 'POST', '/api/tasks/tg-channel/verify', undefined, secondSession);
+  assert.equal(rejected.status, 400);
+  assert.equal(rejected.json.error.code, 'CHANNEL_NOT_JOINED');
 
+  // A channel subscription is optional and never grants tickets.
   await req(
     env,
     'POST',
@@ -126,7 +125,7 @@ test('Full E2E MVP flow: guest spin -> OTP verify & claim -> tasks -> agent rede
   });
   assert.equal(chOk.status, 200);
   assert.equal(chOk.json.verified, true);
-  assert.equal(chOk.json.rewardTicketsGranted, 2);
+  assert.equal(chOk.json.rewardTicketsGranted, 0);
 
   // 6. Authenticated wheel spin with idempotency
   const spinRes1 = await req(

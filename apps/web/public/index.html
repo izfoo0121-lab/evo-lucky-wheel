@@ -1,66 +1,71 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="ms-MY">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>幸运转盘 · 手机注册</title>
+  <title>EVO Club · Roda Bertuah</title>
   <link rel="stylesheet" href="/css/app.css" />
   <link rel="stylesheet" href="/css/customer.css" />
 </head>
 <body>
   <div class="shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-badge">LUCKY</span><span>幸运转盘</span></div>
-      <button id="authActionBtn" class="btn btn-ghost" disabled>手机注册 / 登录</button>
+      <div class="brand"><span class="brand-badge">EVO CLUB</span><span>Roda Bertuah</span></div>
+      <button id="authActionBtn" class="btn btn-ghost" disabled>Daftar / Log masuk</button>
     </header>
     <div id="salesBanner" class="card hidden" role="status"></div>
-    <div id="pageStatus" class="card" role="status" aria-live="polite">正在加载活动…</div>
-    <button id="retryInitBtn" class="btn btn-ghost btn-block hidden">重新加载</button>
+    <button id="tgLogin" type="button" class="btn btn-ghost btn-block hidden">Sudah pautkan akaun? Log masuk melalui Telegram</button>
+    <div id="pageStatus" class="card" role="status" aria-live="polite">Memuatkan aktiviti…</div>
+    <button id="retryInitBtn" class="btn btn-ghost btn-block hidden">Muat semula</button>
     <main>
       <section id="memberPanel" class="card hidden" aria-labelledby="memberTitle">
-        <h2 id="memberTitle">我的 EVO 会员码</h2>
-        <p>购买后向销售员出示：<strong id="memberCode" class="member-code"></strong></p>
-        <p class="muted">请核对手机号尾号后再发放。销售员发放机会后，点击下方刷新即可继续抽奖。会员码不是登录密码。</p>
-        <p>当前抽奖机会：<strong id="memberTickets">0</strong></p>
-        <button id="refreshAccountBtn" class="btn btn-ghost btn-block" type="button">刷新抽奖机会</button>
+        <h2 id="memberTitle">Kod ahli EVO saya</h2>
+        <p>Tunjukkan kod ini kepada jurujual selepas pembelian. <strong id="memberCode" class="member-code"></strong></p>
+        <p class="muted">Semak digit terakhir nombor telefon anda bersama jurujual. Selepas jurujual menambah putaran, tekan “Kemas kini putaran”. Kod ahli bukan kata laluan.</p>
+        <p>Baki putaran: <strong id="memberTickets">0</strong></p>
+        <button id="recoverGuestBtn" class="btn btn-primary btn-block hidden" type="button">Tuntut hadiah tanpa pengesahan semula</button>
+        <button id="refreshAccountBtn" class="btn btn-ghost btn-block" type="button">Kemas kini putaran</button>
       </section>
       <section id="successPanel" class="card success-panel hidden" aria-labelledby="successTitle" tabindex="-1">
         <div class="success-mark" aria-hidden="true">✓</div>
-        <h1 id="successTitle">注册成功</h1>
-        <p>手机号已验证：<strong id="verifiedPhone"></strong></p>
-        <p class="muted">手机注册已完成，无需其他操作。已有账号再次验证可直接登录。</p>
-        <button id="returnWheelBtn" class="btn btn-primary btn-block">完成，返回转盘</button>
-        <button id="switchPhoneBtn" class="btn btn-ghost btn-block">退出 / 更换手机号</button>
+        <h1 id="successTitle">Keahlian EVO Club</h1>
+        <p>Nombor telefon disahkan: <strong id="verifiedPhone"></strong></p>
+        <p class="muted">Anda boleh log masuk dengan nombor telefon pada bila-bila masa tanpa Telegram.</p>
+        <p id="claimOutcome" role="status"></p>
+        <button id="returnWheelBtn" class="btn btn-primary btn-block">Kembali ke roda</button>
+        <button id="connectTg" class="btn btn-ghost btn-block hidden" type="button">Pautkan Telegram (pilihan)</button>
+        <p id="tgNote" class="muted"></p>
+        <button id="switchPhoneBtn" class="btn btn-ghost btn-block">Log keluar / Tukar nombor</button>
       </section>
       <section id="wheelPanel" aria-labelledby="wheelTitle">
         <div class="card">
-          <div class="row wheel-heading"><h1 id="wheelTitle">转动幸运，开启惊喜</h1><span id="ticketBadge" class="pill">抽奖机会：<strong id="ticketCount">—</strong></span></div>
-          <p class="muted">可先体验转盘，再用短信验证码完成手机注册。</p>
-          <div class="wheel-stage"><div class="wheel-pointer"></div><canvas id="wheelCanvas" width="580" height="580" role="img" aria-label="幸运转盘，结果将在下方显示"></canvas></div>
-          <button id="spinBtn" class="btn btn-primary btn-block" disabled>开始抽奖</button>
+          <div class="row wheel-heading"><h1 id="wheelTitle">Putar dan menang!</h1><span id="ticketBadge" class="pill">Baki putaran: <strong id="ticketCount">—</strong></span></div>
+          <p class="muted">Setiap ahli hanya boleh menuntut hasil putaran percubaan sekali. Sahkan nombor telefon dalam masa 30 minit selepas putaran untuk menuntut hadiah. Telegram tidak diperlukan.</p>
+          <div class="wheel-stage"><div class="wheel-pointer"></div><canvas id="wheelCanvas" width="580" height="580" role="img" aria-label="Roda bertuah. Keputusan akan dipaparkan di bawah."></canvas></div>
+          <button id="spinBtn" class="btn btn-primary btn-block" disabled>Putar sekarang</button>
           <p id="drawResult" role="status" aria-live="polite"></p>
         </div>
         <div id="pendingClaimCard" class="card hidden">
-          <h2>还差一步，验证手机号</h2>
+          <h2>Satu langkah lagi</h2>
           <p id="pendingClaimText" class="muted"></p>
-          <button id="claimVerifyBtn" class="btn btn-primary btn-block">验证手机号，完成注册</button>
+          <button id="claimVerifyBtn" class="btn btn-primary btn-block">Sahkan nombor telefon</button>
         </div>
-        <div class="card"><h2>如何参与</h2><ol class="muted"><li>点击转盘，查看本次抽奖结果。</li><li>输入手机号，接收并填写短信验证码。</li><li>看到“注册成功”，即完成手机注册。</li></ol><p class="muted">也可直接点击上方“手机注册 / 登录”。</p></div>
+        <div class="card"><h2>Cara menyertai</h2><ol class="muted"><li>Tekan “Putar sekarang” untuk melihat keputusan.</li><li>Masukkan nombor telefon, minta kod SMS dan masukkan kod tersebut.</li><li>Pendaftaran selesai apabila anda melihat “Pendaftaran berjaya”.</li></ol><p class="muted">Anda juga boleh menekan “Daftar / Log masuk” di atas.</p></div>
       </section>
       <section id="authPanel" class="card hidden" aria-labelledby="authTitle" tabindex="-1">
-        <div class="row auth-heading"><h2 id="authTitle">验证手机号</h2><button id="closeAuthBtn" class="btn btn-ghost" type="button">返回</button></div>
-        <p class="muted">新用户完成注册，已有账号直接登录。</p>
+        <div class="row auth-heading"><h2 id="authTitle">Sahkan nombor telefon</h2><button id="closeAuthBtn" class="btn btn-ghost" type="button">Kembali</button></div>
+        <p class="muted">Ahli baharu akan didaftarkan. Ahli sedia ada akan terus log masuk.</p>
         <form id="otpForm">
           <fieldset id="authFields" class="stack">
-          <label for="otpPhoneInput">手机号（含国家区号）</label>
-          <input id="otpPhoneInput" class="input" type="tel" autocomplete="tel" placeholder="+ 国家区号 手机号" required />
+          <label for="otpPhoneInput">Nombor telefon dengan kod negara</label>
+          <input id="otpPhoneInput" class="input" type="tel" autocomplete="tel" placeholder="Contoh: +60123456789" required />
           <div id="turnstileWidget"></div><p id="turnstileStatus" class="muted" role="status"></p>
-          <button id="retryTurnstileBtn" class="btn btn-ghost" type="button" hidden>重试安全验证</button>
-          <button id="sendOtpBtn" class="btn btn-ghost" type="button" disabled>发送验证码</button>
+          <button id="retryTurnstileBtn" class="btn btn-ghost" type="button" hidden>Cuba semula semakan keselamatan</button>
+          <button id="sendOtpBtn" class="btn btn-ghost" type="button" disabled>Hantar kod SMS</button>
           <p id="otpHint" class="muted" role="status"></p>
-          <label for="otpCodeInput">短信验证码</label>
+          <label for="otpCodeInput">Kod SMS 6 digit</label>
           <input id="otpCodeInput" class="input" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required />
-          <button id="verifyOtpBtn" class="btn btn-primary btn-block" type="submit">验证并完成注册</button>
+          <button id="verifyOtpBtn" class="btn btn-primary btn-block" type="submit">Sahkan dan teruskan</button>
           <p id="authStatus" role="status" aria-live="polite"></p>
           </fieldset>
         </form>
