@@ -1,3 +1,4 @@
+import { publicChannelUrl } from '../lib/telegram-menu.ts';
 import { AppError } from '../db/helpers.ts';
 import { nowSeconds, randomId, sha256Hex, todayDateStr } from '../lib/crypto.ts';
 import { checkTelegramChannelMembership } from '../lib/telegram.ts';
@@ -63,9 +64,9 @@ export async function getTasksOverview(env: Env, userId: string) {
       telegramUsername: user.telegram_username,
       verified: user.tg_channel_verified === 1 || Boolean(tgChannelRewarded),
       rewardTickets: 0,
-      channelId: env.TG_CHANNEL_ID || '@your_official_channel',
-      channelUrl: env.TG_CHANNEL_URL || 'https://t.me/your_official_channel',
-      botUsername: env.TG_BOT_USERNAME || 'YourGrowthBot',
+      channelId: publicChannelUrl(env.TG_CHANNEL_URL) && env.TG_CHANNEL_ID !== '@your_official_channel' ? env.TG_CHANNEL_ID || null : null,
+      channelUrl: publicChannelUrl(env.TG_CHANNEL_URL),
+      botUsername: env.TG_BOT_USERNAME === 'YourGrowthBot' ? '' : env.TG_BOT_USERNAME || '',
     },
   };
 }

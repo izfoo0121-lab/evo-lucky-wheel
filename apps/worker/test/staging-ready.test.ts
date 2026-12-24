@@ -37,7 +37,7 @@ function fixture() {
       result: [], result_info: { page: 1, total_pages: 1, total_count: 0 },
     },
   };
-  const run = () => remoteIssues(worker, pages, account, async (path: string, withInfo = false) => {
+  const run = (telegramCron=false) => remoteIssues(worker, pages, account, async (path: string, withInfo = false) => {
     assert.equal(withInfo, path.startsWith('/zones?') || path.includes('/workers/domains?'));
     if (path.startsWith('/zones')) {
       if (!(path in zones)) throw new Error('mock permission denied');
@@ -45,7 +45,7 @@ function fixture() {
     }
     assert.ok(path.startsWith('/accounts/' + account));
     return data[path.slice(('/accounts/' + account).length)];
-  });
+  }, telegramCron);
   return { worker, pages, account, db, api, bindings, data, zones, run };
 }
 
@@ -124,4 +124,21 @@ test('strict staging fails closed on invalid zone metadata and mismatched accoun
   assert.match((await run()).join(' '), /Worker Routes/);
   delete page.result_info;
   assert.match((await run()).join(' '), /Worker Routes/);
+});
+
+test('the optional Telegram schedule accepts only the dedicated cron and no other jobs',async()=>{
+  const {run,data,worker,bindings}=fixture();
+  const schedules=data['/workers/scripts/'+worker.name+'/schedules'].schedules;
+  assert.match((await run(true)).join(' '),/Worker Cron/);
+  schedules.push({cron:'*/5 * * * *'});
+  const missing = (await run(true)).join(' ');
+  assert.match(missing,/TG_BOT_TOKEN/);
+  assert.match(missing,/TG_WEBHOOK_SECRET/);
+  for(const name of ['TG_BOT_TOKEN','TG_WEBHOOK_SECRET']) bindings.push({name,type:'secret_text'});
+  assert.deepEqual(await run(true),[]);
+  assert.match((await run()).join(' '),/Worker Cron/);
+  schedules.push({cron:'0 * * * *'});
+  assert.match((await run(true)).join(' '),/Worker Cron/);
+  schedules.shift();
+  assert.match((await run(true)).join(' '),/Worker Cron/);
 });

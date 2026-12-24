@@ -15,7 +15,7 @@ function setup(t: TestContext) {
     verifyOtpAndLogin(env, { challengeId: ch.challengeId, phone: ch.phoneE164, code: env.MOCK_OTP_CODE!, guestClaimToken });
   const webhook = (id: number, type = 'private') => app.request('/webhook/telegram', {
     method: 'POST', headers: { 'X-Telegram-Bot-Api-Secret-Token': env.TG_WEBHOOK_SECRET ?? '' },
-    body: JSON.stringify({ update_id: id, message: { chat: { type, id: 42 }, text: '/start sales_DAVID' } }),
+    body: JSON.stringify({ update_id: id, message: { from: { id: 42 }, chat: { type, id: 42 }, text: '/start sales_DAVID' } }),
   }, env);
   return { env, sqlite, send, verify, webhook };
 }

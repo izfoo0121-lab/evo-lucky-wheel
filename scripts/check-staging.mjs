@@ -18,6 +18,9 @@ assert.equal(worker.workers_dev, false);
 assert.equal(worker.preview_urls, false);
 assert.ok(!worker.routes && !worker.route && !worker.triggers.crons.length);
 assert.equal(worker.d1_databases.length, 1);
+// Explicit opt-in only. Default Staging must still have no Cron Triggers.
+const telegramCron = process.argv.includes('--telegram-cron');
+if (telegramCron) worker.triggers.crons = ['*/5 * * * *'];
 const db = worker.d1_databases[0];
 assert.equal(db.binding, 'DB');
 assert.equal(db.database_name, 'evo_club_staging');
@@ -77,7 +80,7 @@ const issues = localIssues(worker, pages, account);
 if (process.argv.includes('--ready')) {
   if (!issues.length) {
     try {
-      issues.push(...await remoteIssues(worker, pages, account, cloudflareReader(cli, stage, env)));
+      issues.push(...await remoteIssues(worker, pages, account, cloudflareReader(cli, stage, env), telegramCron));
     } catch {
       issues.push('Unable to verify Wrangler OAuth or remote resources');
     }

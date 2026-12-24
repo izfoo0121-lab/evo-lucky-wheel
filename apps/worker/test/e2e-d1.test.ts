@@ -219,6 +219,7 @@ test('Full E2E MVP flow: guest spin -> OTP verify & claim -> tasks -> agent rede
       update_id: 2,
       message: {
         message_id: 10,
+        from: { id: 12345 },
         chat: { id: 12345, type: 'private' },
         text: '/start ref_DEMO888',
       },

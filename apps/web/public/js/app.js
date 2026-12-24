@@ -4,7 +4,7 @@ import { customerLanguage, message } from './customer-i18n.js';
 import { apiRequest } from './api.js';
 import { createTurnstileController } from './turnstile.js';
 import { createSalesVisit, createOtpLifecycle } from './sales-attribution.js';
-import { memberPool, memberTitle, miniAppTrialStorage, createCustomerFlow, loadCustomerSetup, prizeLabel, wheelTarget } from './customer-flow.js';
+import { createClubEntry, memberPool, memberTitle, miniAppTrialStorage, createCustomerFlow, loadCustomerSetup, prizeLabel, wheelTarget } from './customer-flow.js';
 
 const $ = (id) => document.getElementById(id);
 let local, session;
@@ -23,6 +23,7 @@ const source = new URLSearchParams(location.search);
 const start = new URLSearchParams(initData).get('start_param');
 if (!source.has('sales') && start?.startsWith('sales_')) source.set('sales', start.slice(6));
 const salesVisit = createSalesVisit(source.toString(), session);
+const resolveEntry = createClubEntry(source);
 let botUrl = '';
 // Do not restore another Telegram account's cached phone session.
 if (initData) local = miniAppTrialStorage(session);
@@ -249,6 +250,20 @@ function go(next, action, response) {
   screen = next; render(); window.scrollTo(0,0);
   if (next === 'success') $('successPanel').focus();
   if (next === 'auth') $('otpPhoneInput').focus();
+  if (next === 'vouchers') {
+    $('voucherPanel').focus();
+    void vouchers.load();
+  }
+}
+function afterLogin(action, response, { claiming = false, outcome = '' } = {}) {
+  const entry = resolveEntry(flow, { afterLogin:true, claiming });
+  // Show a previously claimed trial on the requested screen without treating it as a new claim.
+  const memberScreen = entry.screen === 'success';
+  const notice = memberScreen ? '' : outcome || (response?.isNewMember ? memberTitle(action, response) : '');
+  ui.set('claimOutcome', memberScreen ? outcome : '');
+  showStatus(notice);
+  go(entry.screen, action, response);
+  return notice;
 }
 function openAuth() {
   if (!ready || busy) return;
@@ -384,15 +399,18 @@ async function animate(index) {
   angle %= Math.PI * 2;
 }
 // Recovered results are historical. Only a fresh preview may populate the live wheel.
-async function reloadAfterReward() {
+async function reloadAfterReward(notice) {
   selectedPool = null;
   pools = { welcome:[], purchase:[], legacy:[] };
   try {
     const data = await apiRequest('/api/wheel/prizes');
     pools = { welcome:data.prizes ?? [], purchase:data.purchasePrizes ?? [], legacy:data.legacyPrizes ?? [] };
+    // Returning from vouchers while awaiting the response can cache the empty pool.
+    selectedPool = null;
   } catch (refreshError) {
     // Keep the result visible, but require a fresh preview before spending another ticket.
-    showStatus(errorText(refreshError));
+    const error = errorText(refreshError);
+    showStatus(notice ? message('{0} · {1}', notice, message(error)) : error);
   }
 }
 
@@ -413,11 +431,15 @@ async function init() {
     await flow.restore();
     ui.set('successTitle', memberTitle());
     ui.set('claimOutcome', '');
-    ready = true; screen = flow.state.complete && !flow.hasUnresolvedSpin() ? 'success' : 'wheel';
+    ready = true;
+    const entry = resolveEntry(flow);
+    screen = entry.screen;
     drawWheel(); salesBanner();
-    showStatus(wheelError && !pools[memberPool(flow.state.user,pools)].length ? 'Roda tidak tersedia buat masa ini. Tekan “Daftar / Log masuk” untuk mengesahkan nombor telefon. Cuba putar semula kemudian.' : '');
+    const unavailable = screen === 'wheel' && wheelError && !pools[memberPool(flow.state.user,pools)].length;
+    showStatus(entry.hint || (unavailable ? 'Roda tidak tersedia buat masa ini. Tekan “Daftar / Log masuk” untuk mengesahkan nombor telefon. Cuba putar semula kemudian.' : ''));
     $('retryInitBtn').classList.toggle('hidden', !wheelError);
     render();
+    if (screen === 'vouchers') void vouchers.load();
   } catch (error) {
     showStatus(errorText(error)); $('retryInitBtn').classList.remove('hidden'); render();
   }
@@ -434,8 +456,11 @@ async function refreshAccount(announce = true) {
       pools = { welcome:data.prizes ?? [], purchase:data.purchasePrizes ?? [], legacy:data.legacyPrizes ?? [] };
       selectedPool = null;
     }
-    if (!flow.state.complete && screen === 'success') screen = 'wheel';
-    if (announce) showStatus(flow.state.token ? 'Baki putaran dikemas kini.' : 'Sesi telah tamat. Sahkan nombor telefon semula.');
+    if (!flow.state.complete) {
+      ui.set('claimOutcome', '');
+      if (screen === 'success') screen = 'wheel';
+    }
+    if (announce || !flow.state.token) showStatus(flow.state.token ? 'Baki putaran dikemas kini.' : 'Sesi telah tamat. Sahkan nombor telefon semula.');
   } catch (error) { showStatus(errorText(error)); }
   finally { busy = false; render(); }
 }
@@ -457,7 +482,7 @@ window.addEventListener('focus', () => void refreshAccount(false));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshAccount(false); });
 $('voucherOpen').onclick = () => {
   if (busy || !flow.state.complete) return;
-  go('vouchers'); $('voucherPanel').focus(); void vouchers.load();
+  go('vouchers');
 };
 $('voucherBack').onclick = () => go('wheel');
 $('authActionBtn').addEventListener('click', openAuth);
@@ -466,7 +491,7 @@ $('returnWheelBtn').addEventListener('click', () => go('wheel'));
 $('closeAuthBtn').addEventListener('click', () => { if (!busy) go('wheel'); });
 $('switchPhoneBtn').addEventListener('click', () => {
   if (busy) return;
-  ui.set('claimOutcome', ''); flow.signOut(); otp = createOtpLifecycle(); $('otpForm').reset();
+  showStatus(''); ui.set('claimOutcome', ''); flow.signOut(); otp = createOtpLifecycle(); $('otpForm').reset();
   ui.set('otpHint', ''); ui.set('authStatus', ''); ui.set('drawResult', '');
   go('wheel'); openAuth();
 });
@@ -565,9 +590,9 @@ $('otpForm').addEventListener('submit', async (event) => {
       } else if (claiming) {
         outcome = 'Tiada hadiah tambahan. Percubaan sudah dituntut atau tamat tempoh.';
       }
-      ui.set('claimOutcome', outcome);
-      ui.set('authStatus', ''); showStatus(''); go('success', 'otp', response);
-      if (reward) await reloadAfterReward();
+      ui.set('authStatus', '');
+      const notice = afterLogin('otp', response, { claiming: claiming || Boolean(response.claimedReward), outcome });
+      if (reward) await reloadAfterReward(notice);
     }
   } catch (error) { ui.set('authStatus', errorText(error)); }
   finally { busy = false; render(); }
@@ -584,8 +609,7 @@ async function telegram(bind) {
     }
     await flow.telegram(initData, bind);
     if (!bind) ui.set('drawResult', '');
-    ui.set('claimOutcome', '');
-    showStatus(''); go('success', bind ? 'bind' : 'login');
+    afterLogin(bind ? 'bind' : 'login');
   } catch (error) { showStatus(errorText(error)); }
   finally { busy = false; render(); }
 }

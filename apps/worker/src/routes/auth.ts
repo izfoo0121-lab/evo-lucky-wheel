@@ -1,3 +1,4 @@
+import { publicChannelUrl } from '../lib/telegram-menu.ts';
 import { checkOwnerOtp, stagingLimit } from '../lib/staging-otp.ts';
 import { Hono } from 'hono';
 import { AppError } from '../db/helpers.ts';
@@ -33,7 +34,7 @@ authRoutes.get('/config', (c) => {
     turnstileSiteKey: c.env.TURNSTILE_SITE_KEY || '',
     tgApiMode: c.env.TG_API_MODE || 'mock',
     tgBotUsername: c.env.TG_BOT_USERNAME === 'YourGrowthBot' ? '' : c.env.TG_BOT_USERNAME || '',
-    tgChannelUrl: c.env.TG_CHANNEL_URL || 'https://t.me/your_official_channel',
+    tgChannelUrl: publicChannelUrl(c.env.TG_CHANNEL_URL),
   });
 });
 

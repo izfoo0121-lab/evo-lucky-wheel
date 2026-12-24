@@ -44,7 +44,7 @@ async function routesClear(read, account, workerName) {
 }
 
 // The caller has validated the project names and the account and database identifiers.
-export async function remoteIssues(worker, pages, account, read) {
+export async function remoteIssues(worker, pages, account, read, telegramCron = false) {
   const issues = [];
   const base = '/accounts/' + account;
   const db = worker.d1_databases[0];
@@ -70,7 +70,8 @@ export async function remoteIssues(worker, pages, account, read) {
   const script = '/workers/scripts/' + worker.name;
   await check('Worker bindings', script + '/settings', ({ bindings }) => {
     const byName = new Map(bindings.map(b => [b.name, b]));
-    for (const name of required) {
+    const secrets = telegramCron ? [...required, 'TG_BOT_TOKEN', 'TG_WEBHOOK_SECRET'] : required;
+    for (const name of secrets) {
       if (byName.get(name)?.type !== 'secret_text') issues.push('Missing Worker secret ' + name);
     }
     const database = byName.get('DB');
@@ -87,7 +88,9 @@ export async function remoteIssues(worker, pages, account, read) {
     Array.isArray(result) && result.length === 0 &&
     (info === undefined || (info.total_count === 0 && [undefined, 0, 1].includes(info.total_pages) && (info.count === undefined || info.count === 0))), true);
   await check('Worker Cron Triggers', script + '/schedules', result =>
-    Array.isArray(result.schedules) && result.schedules.length === 0);
+    Array.isArray(result.schedules) && (telegramCron
+      ? result.schedules.length === 1 && result.schedules[0].cron === '*/5 * * * *'
+      : result.schedules.length === 0));
   try {
     if (!await routesClear(read, account, worker.name)) issues.push('Worker Routes present or zone inventory incomplete');
   } catch {

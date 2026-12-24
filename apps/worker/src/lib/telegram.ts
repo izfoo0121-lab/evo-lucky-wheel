@@ -164,29 +164,51 @@ export async function checkTelegramChannelMembership(
   return { isMember, status: st };
 }
 
+// Do not propagate Telegram URLs, credentials, chat ids or message text to logs.
+export class TelegramRejected extends Error {
+  constructor(status:number, delay=0) {
+    super('Telegram rejected delivery');
+    this.status=status;
+    this.retryAfter=delay;
+  }
+  readonly status:number;
+  readonly retryAfter:number;
+}
+
 export async function sendTelegramMessage(
   chatId: string | number,
   text: string,
   env: Env,
   replyMarkup?: unknown
 ): Promise<void> {
-  if (env.TG_API_MODE === 'mock' && env.APP_ENV !== 'production') {
-    console.log(`[MOCK TG sendMessage] chat=${chatId} text=${text}`);
-    return;
-  }
-  if (!env.TG_BOT_TOKEN) throw new Error('Bot configuration missing');
+  if (env.TG_API_MODE === 'mock' && env.APP_ENV === 'local') return;
+  if (!env.TG_BOT_TOKEN || env.TG_API_MODE !== 'real') throw new Error('Bot configuration missing');
 
-  const response = await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/sendMessage`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text,
-      parse_mode: 'HTML',
-      reply_markup: replyMarkup,
-    }),
-  });
-  if (!response.ok || !(await response.json() as { ok?: boolean }).ok) {
-    throw new Error('Telegram delivery failed');
+  let body: {ok?:boolean;error_code?:number;parameters?:{retry_after?:number}};
+  let status:number;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/sendMessage`, {
+      method: 'POST',
+      // The pinned workerd runtime supports manual redirects. Never forward
+      // a Bot request or accept the body of a redirect as a Telegram reply.
+      redirect: 'manual',
+      signal: AbortSignal.timeout(5000),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({chat_id:chatId,text,parse_mode:'HTML',reply_markup:replyMarkup}),
+    });
+    status=response.status;
+    if (status>=300 && status<400) {
+      await response.body?.cancel();
+      throw new Error('Unexpected redirect');
+    }
+    body=await response.json() as typeof body;
+  } catch {
+    throw new Error('Telegram delivery not confirmed');
   }
+  if (status===200 && body?.ok===true) return;
+  if (body?.ok===false) {
+    const retry=body.parameters?.retry_after;
+    throw new TelegramRejected(body.error_code || status, Number.isSafeInteger(retry) ? retry : 0);
+  }
+  throw new Error('Telegram delivery not confirmed');
 }

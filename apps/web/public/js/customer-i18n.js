@@ -1,5 +1,7 @@
 // Malay is the default copy. Positional values are inserted as plain text.
 const copy = {
+  "Log masuk untuk melihat baucar anda.": { zh: "请登录查看我的优惠券。", en: "Sign in to view your vouchers." },
+  "Log masuk untuk melihat akaun ahli anda.": { zh: "请登录查看会员中心。", en: "Sign in to view your member account." },
   "Roda terdahulu": { zh: "历史奖池", en: "Legacy wheel" },
   "Alu-aluan {0} · Pembelian {1} · Terdahulu {2}": { zh: "欢迎 {0} · 购买 {1} · 历史 {2}", en: "Welcome {0} · Purchase {1} · Legacy {2}" },
   "Syarat asal": { zh: "原有条款", en: "Original terms" },

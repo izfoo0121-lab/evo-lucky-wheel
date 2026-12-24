@@ -1,3 +1,4 @@
+import { dispatchTelegramAlerts } from './services/telegram-alerts.ts';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { AppError } from './db/helpers.ts';
@@ -24,6 +25,18 @@ app.use(
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   })
 );
+
+// The D1 transaction queues the message. Never wait for Telegram in the customer response.
+const alertPaths = new Set(['/api/salesman/grants','/api/wheel/spin','/api/wheel/recover-guest','/api/auth/otp/verify']);
+app.use('/api/*', async (c,next) => {
+  await next();
+  if (c.req.method !== 'POST' || !alertPaths.has(c.req.path) || !c.res.ok || c.env.TG_API_MODE !== 'real') return;
+  let ctx;
+  try { ctx = c.executionCtx; } catch { return; } // Direct app.request() may omit a runtime context.
+  ctx.waitUntil(dispatchTelegramAlerts(c.env).catch(() => {
+    console.error('Telegram alert dispatch failed');
+  }));
+});
 
 app.onError((err, c) => {
   if (err instanceof AppError) {
@@ -78,7 +91,13 @@ app.route('/webhook/telegram', telegramWebhookRoutes);
 
 export default {
   fetch: app.fetch,
-  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+  async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    // A dedicated reminder schedule must never run settlement or other business jobs.
+    if (event.cron === '*/5 * * * *') {
+      ctx.waitUntil(dispatchTelegramAlerts(env,true));
+      return;
+    }
+    if (env.APP_ENV === 'staging') return;
     ctx.waitUntil(
       Promise.all([
         reclaimExpiredGuestHolds(env.DB),

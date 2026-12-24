@@ -20,7 +20,7 @@ npm run check:staging
 
 本地构建和配置通过后，使用 Wrangler 浏览器 OAuth，只读核对指定账号、D1 名称和 ID、Pages 主域名与 production 环境的 API 绑定、Worker 变量和 DB 绑定、五个 Secret 名称与类型、workers.dev 和预览开关、Turnstile 专属域名。这里的 production 指独立测试 Pages 项目的默认环境。读取失败、权限不足和配置不匹配都会阻止通过。只使用默认 Worker 和 Pages 环境。
 
-严格检查还要求测试 Worker 没有 Custom Domains、Workers Routes 或 Cron Triggers。使用能查看目标账号全部 Zone 的 Wrangler OAuth 身份，并具备读取路由、域名及定时任务的权限。按账号分页列出可见 Zone，逐个检查 Worker 路由，忽略其他 Worker 和未绑定的路由。权限错误、分页不完整或返回格式异常会阻止通过。如果账号只授予部分 Zone 的可见权限，接口可能不会列出其余 Zone，发布前须确认授权范围。
+默认严格检查还要求测试 Worker 没有 Custom Domains、Workers Routes 或 Cron Triggers。使用能查看目标账号全部 Zone 的 Wrangler OAuth 身份，并具备读取路由、域名及定时任务的权限。按账号分页列出可见 Zone，逐个检查 Worker 路由，忽略其他 Worker 和未绑定的路由。权限错误、分页不完整或返回格式异常会阻止通过。如果账号只授予部分 Zone 的可见权限，接口可能不会列出其余 Zone，发布前须确认授权范围。
 
 严格检查用于已有测试环境的发布前核对。首次准备资源之前预期无法通过。它不会创建项目、应用迁移或部署，也不能确认 Secret 内容、白名单有效性或数据库表状态。仍须在独立测试环境验收申请、老板取码、手机号验证和领奖流程。
 
@@ -28,7 +28,7 @@ npm run check:staging
 
 - 以已选定的浏览器 OAuth 账号为目标。后续如获授权操作云资源，先在该进程排除另一个账号的 CLOUDFLARE_API_TOKEN 并核对账号。不要改全局环境变量。
 - Pages 项目 evo-club-staging。API 绑定指向 evo-club-api-staging，覆盖 /api/* 与 /webhook/*。Staging 缺少绑定时返回 503。测试包只包含顾客、销售员和老板页面及其资源。原版页面、旧门店页面和本地变量文件不打包。
-- Worker 关闭 workers.dev、版本预览及定时任务，无自定义路由。仅通过 Pages Service Binding 调用。注意同源代理仍会转发现有 Worker API，测试环境不得接入生产数据。
+- Worker 默认关闭 workers.dev、版本预览及定时任务，无自定义路由。仅通过 Pages Service Binding 调用。注意同源代理仍会转发现有 Worker API，测试环境不得接入生产数据。
 - 独立 D1 名称 evo_club_staging，绑定 DB。将模板中的占位 ID 替换为目标测试库 ID。新库需顺序应用 0001 至 0007，单独初始化销售员。已有 0006 的库只需追加 0007，勿重置或重新导入 seed.sql。0007 会创建启用的欢迎和购买奖池，保留历史奖品、待领奖和会员余额。
 - 将正式取得的测试 Pages HTTPS 域名同步到 WEBAPP_PUBLIC_URL、CORS_ORIGIN 和 Turnstile 主机名，配置测试 Widget 的 TURNSTILE_SITE_KEY。默认页面名称尚未确认可用。禁用 Mock，使用真实 Turnstile。若另启 Pages Preview 分支，需要独立核对其绑定与域名。
 - Telegram 可延后。联调时配置独立测试 Bot 的 TG_BOT_USERNAME、TG_BOT_TOKEN、TG_WEBHOOK_SECRET，Mini App 指向测试 Pages，Webhook 路径为 /webhook/telegram。频道链接可选。不要复用线上 Bot。
@@ -85,3 +85,7 @@ npm run check:staging
 - 核对手机号尾号、条数、普通折扣及用券前金额。无快照的旧 Club 券由销售员核实原有条款。填写正式 AutoCount Invoice，确认回执后抵扣。断网时使用原单重试，刷新页面后先按单号查询。锁券不扣券，不自动发抽奖机会。
 - 每张单据限抵一券。同单发抽奖机会须使用相同单号、会员、销售员及购买条数。核销编号可写入 AutoCount 备注。系统未连接 AutoCount，无法验证线下单据真实性。
 - 老板按销售员、单号、状态核实抵扣，标记已核对或异常。变更保留日志，不退款、不退券、不改预算。正式使用前用真实手机检查扫码、断网重试、同单发放与人工对账。
+
+## Phase 1D · Telegram 提醒
+
+默认配置保持零定时任务。仅在明确选择 `--telegram-cron` 时，离线构建为临时 Worker 配置添加唯一的 `*/5 * * * *`。此模式的远程检查额外要求相同的定时任务和两个 Telegram 密钥绑定。新版本 Worker 使用 0011 迁移。详见 [Bot 菜单、订阅规则和验收步骤](../docs/phase-1d-telegram.md)。

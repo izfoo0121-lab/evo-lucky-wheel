@@ -25,6 +25,7 @@ export interface Env {
   TG_WEBHOOK_SECRET?: string;
   TG_CHANNEL_ID?: string;
   TG_CHANNEL_URL?: string;
+  TG_SUPPORT_URL?: string;
   WEBAPP_PUBLIC_URL?: string;
   CORS_ORIGIN?: string;
   COMMISSION_SETTLE_DELAY_HOURS?: string;

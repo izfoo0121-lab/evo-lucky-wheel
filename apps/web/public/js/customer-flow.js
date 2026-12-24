@@ -1,3 +1,25 @@
+// Menu links only choose a screen. Keep the destination through failed sign-ins,
+// then consume it so it cannot redirect a different member on this page.
+export function createClubEntry(params) {
+  const views = params.getAll('view');
+  let view = views.length === 1 && ['wheel', 'member', 'vouchers'].includes(views[0]) ? views[0] : null;
+  return (flow, { afterLogin = false, claiming = false } = {}) => {
+    const { complete, token, pending, user } = flow.state;
+    if (!complete || !token || !user || pending) {
+      let hint = '';
+      if (!pending && view === 'vouchers') hint = 'Log masuk untuk melihat baucar anda.';
+      if (!pending && view === 'member') hint = 'Log masuk untuk melihat akaun ahli anda.';
+      return { screen: 'wheel', hint };
+    }
+    const destination = view;
+    view = null;
+    if (!destination) return { screen: afterLogin || !flow.hasUnresolvedSpin() ? 'success' : 'wheel' };
+    if (claiming || user.pendingGuestReward) return { screen: 'success' };
+    if (flow.hasUnresolvedSpin()) return { screen: 'wheel' };
+    return { screen: destination === 'member' ? 'success' : destination };
+  };
+}
+
 export function memberTitle(action, response) {
   switch (action) {
     case 'otp': return response?.isNewMember ? 'Pendaftaran berjaya' : 'Selamat kembali!';
