@@ -8,6 +8,16 @@
 <div id="dashboard" hidden>
 <details id="poolPanel" class="card">
   <summary>奖品与预算 <small>欢迎奖池 · 购买奖池</small></summary>
+  <fieldset id="voucherSettings" hidden>
+    <legend>优惠券动态码</legend>
+    <p class="muted">本阶段仅供出示，销售员核销尚未开放。此开关独立于抽奖暂停，修改设置会使已生成的动态码失效。</p>
+    <div class="admin-toolbar">
+      <label><input type="checkbox" id="voucherEnabled"> 允许顾客出码</label>
+      <label>有效秒数（30–300）<input class="input" type="number" id="voucherTtl" min="30" max="300" step="1" required></label>
+      <button type="button" class="btn btn-ghost" id="saveVoucherSettings">保存出码设置</button>
+    </div>
+    <p id="voucherSettingsStatus" role="status"></p>
+  </fieldset>
   <fieldset id="clubControl" hidden>
     <legend id="controlLabel">全局规则</legend>
     <div class="admin-toolbar">
@@ -42,6 +52,7 @@
       </div>
       <p class="muted">活动按马来西亚日期开放，留空不限。生效延迟填 0 表示领券即生效，填 1 表示次日零时生效。有效天数从生效时间起算。</p>
       <p id="poolRules" class="muted"></p>
+      <p class="muted">每条 EVO 为 10 包。允许叠加仅指普通折扣。使用条件随奖品版本保存，已发优惠券沿用原条款。</p>
       <div id="poolItems"></div>
       <button type="button" class="btn btn-ghost" id="poolAdd">＋ 添加面额</button>
       <p id="poolEstimate" aria-live="polite"></p>

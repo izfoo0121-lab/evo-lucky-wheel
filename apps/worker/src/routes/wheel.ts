@@ -1,3 +1,4 @@
+import { issueVoucherCode, cancelCode, readCode, unavailable } from '../services/voucher-codes.ts';
 import { Hono } from 'hono';
 import { AppError } from '../db/helpers.ts';
 import { sanitizeUser } from '../services/auth.service.ts';
@@ -102,4 +103,19 @@ wheelRoutes.get('/coupons', requireUserAuth, async (c) => {
   if (c.req.query('offset') !== undefined || (cursor !== null && (!cursor || cursor.length > 256))) throw new AppError(400,'INVALID_PAGINATION','Invalid cursor');
   c.header('Cache-Control','private, no-store');
   return c.json(await listUserCoupons(c.env.DB, userId, cursor));
+});
+
+wheelRoutes.post('/coupons/:couponId/code',requireUserAuth,async c=>{
+  c.header('Cache-Control','private, no-store');
+  return c.json(await issueVoucherCode(c.env,c.get('userId'),c.req.param('couponId')));
+});
+wheelRoutes.get('/codes/:id',requireUserAuth,async c=>{
+  c.header('Cache-Control','private, no-store');
+  const code=await readCode(c.env.DB,c.get('userId'),c.req.param('id'));
+  if(!code) throw unavailable();
+  return c.json(code);
+});
+wheelRoutes.post('/codes/:id/cancel',requireUserAuth,async c=>{
+  await cancelCode(c.env.DB,c.get('userId'),c.req.param('id'));
+  return c.json({ok:true});
 });

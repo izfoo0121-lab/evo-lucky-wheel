@@ -223,7 +223,7 @@ function buildMatrix(text) {
 export function renderQrSvg(text, pxSize = 180) {
   const matrix = buildMatrix(text);
   const n = matrix.length;
-  const quiet = 3;
+  const quiet = 4;
   const total = n + quiet * 2;
   let paths = '';
   for (let r = 0; r < n; r++) {

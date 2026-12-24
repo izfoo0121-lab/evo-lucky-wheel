@@ -1,3 +1,4 @@
+import { renderQrSvg } from './qr.js';
 import { createVouchers } from './vouchers.js';
 import { customerLanguage, message } from './customer-i18n.js';
 import { apiRequest } from './api.js';
@@ -28,7 +29,7 @@ if (initData) local = miniAppTrialStorage(session);
 const flow = createCustomerFlow({ api: apiRequest, storage: local });
 let otp = createOtpLifecycle();
 let turnstile;
-const vouchers = createVouchers({ api:apiRequest, ui, getToken:() => flow.state.token, errorText });
+const vouchers = createVouchers({ renderQrSvg, api:apiRequest, ui, getToken:() => flow.state.token, errorText });
 let pools = { welcome:[], purchase:[], legacy:[] };
 const poolNames = { welcome:'Roda alu-aluan', purchase:'Roda pembelian', legacy:'Roda terdahulu' };
 let selectedPool;

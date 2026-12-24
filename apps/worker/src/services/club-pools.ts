@@ -29,7 +29,7 @@ function stockLimit(value: unknown) {
 export async function readPool(db: D1Database, name: string, version?: number) {
   const pool = poolName(name);
   const {results} = await db.prepare(`SELECT b.*, budget.today,budget.month,
-    p.discount_cents AS cents,p.weight,p.valid_days AS days,p.delay_days AS delay,
+    p.discount_cents AS cents,p.weight,p.valid_days AS days,p.delay_days AS delay,p.min_units AS minUnits,p.stackable,
     p.club_active AS active,p.stock_key AS stockKey,s.used,s.held,
     (SELECT stock_total FROM wheel_prizes WHERE stock_key=p.stock_key ORDER BY revision DESC LIMIT 1) AS stock
     FROM club_budget budget JOIN club_pools b ON b.pool=budget.pool AND b.revision=coalesce(?,budget.revision)
@@ -38,7 +38,7 @@ export async function readPool(db: D1Database, name: string, version?: number) {
     .bind(version ?? null,pool).all<{
       revision:number; enabled:number; daily_cents:number; monthly_cents:number; today:number; month:number;
       start_day:string|null; end_day:string|null; max_cents:number;
-      cents:number; weight:number; days:number; delay:number; active:number; stock:number|null;
+      cents:number; weight:number; days:number; delay:number; minUnits:number; stackable:number; active:number; stock:number|null;
       stockKey:string; used:number; held:number;
     }>();
   const b = results[0];
@@ -48,8 +48,8 @@ export async function readPool(db: D1Database, name: string, version?: number) {
     WHERE pool=? AND revision<? ORDER BY revision DESC`).bind(pool,b.revision).all();
   return { pool, revision:b.revision, enabled:Boolean(b.enabled), daily:b.daily_cents, monthly:b.monthly_cents,
     start:b.start_day,end:b.end_day,maxCents:b.max_cents,history:history.results,
-    today:b.today, month:b.month, prizes:results.map(({cents,weight,days,delay,active,stock,stockKey,used,held}) =>
-      ({cents,weight:weight/100,days,delay,active:Boolean(active),stock,stockKey,used,held})) };
+    today:b.today, month:b.month, prizes:results.map(({cents,weight,days,delay,minUnits,stackable,active,stock,stockKey,used,held}) =>
+      ({cents,weight:weight/100,days,delay,minUnits,stackable:Boolean(stackable),active:Boolean(active),stock,stockKey,used,held})) };
 }
 
 export async function publishPool(db:D1Database,name:string,body:Body,action:'save'|'restore'|'stock'='save') {
@@ -89,6 +89,9 @@ export async function publishPool(db:D1Database,name:string,body:Body,action:'sa
     const old=item.stockKey===undefined ? base.prizes.find(p=>p.cents===cents && !explicitKeys.has(p.stockKey))
       : base.prizes.find(p=>p.stockKey===item.stockKey);
     if (!old && item.stockKey!==undefined) throw invalid();
+    const minUnits=integer(item.minUnits===undefined ? old?.minUnits ?? 1 : item.minUnits,1,999);
+    const stackable=item.stackable===undefined ? old?.stackable ?? false : item.stackable;
+    if (typeof stackable!=='boolean') throw invalid();
     const stock=stockLimit(item.stock);
     if (old && stock!==old.stock) throw invalid();
     const id=randomId('prize');
@@ -98,9 +101,9 @@ export async function publishPool(db:D1Database,name:string,body:Body,action:'sa
     if (item.active) total+=weight;
     return db.prepare(`INSERT INTO wheel_prizes
       (id,code,title,prize_type,discount_cents,weight,valid_days,sort_order,pool,revision,stock_total,
-       is_active,club_active,stock_key,delay_days)
-      VALUES(?,?,?,'COUPON_FIXED',?,?,?,?,?,?,?,0,?,?,?)`)
-      .bind(id,id,'RM '+(cents/100).toFixed(2),cents,weight,days,index,pool,revision+1,stock,Number(item.active),key,delay);
+       is_active,club_active,stock_key,delay_days,min_units,stackable)
+      VALUES(?,?,?,'COUPON_FIXED',?,?,?,?,?,?,?,0,?,?,?,?,?)`)
+      .bind(id,id,'RM '+(cents/100).toFixed(2),cents,weight,days,index,pool,revision+1,stock,Number(item.active),key,delay,minUnits,Number(stackable));
   });
   if (total!==10000) throw invalid();
   try {

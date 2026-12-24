@@ -7,6 +7,33 @@ export function setupPoolEditor(api, onAuthorizationError) {
   const cents = input => Math.round(input.valueAsNumber * 100);
   let sequence = 0, current, dirty = false;
   let policy, generation = 0;
+  let settings, settingsRequest = 0;
+  async function loadSettings(body) {
+    const id = ++settingsRequest;
+    const box = $('voucherSettings'), info = $('voucherSettingsStatus');
+    box.disabled = true; box.hidden = false;
+    info.textContent = '正在读取出码设置…';
+    try {
+      const result = await api('/api/admin/voucher-settings', body ? {method:'PUT',body} : {});
+      if (id !== settingsRequest) return;
+      settings = result;
+      $('voucherEnabled').checked = !!result.enabled;
+      $('voucherTtl').value = result.ttl;
+      info.textContent = (result.enabled ? '允许出码' : '已暂停出码') + ' · ' + result.ttl + ' 秒 · v' + result.revision;
+      box.disabled = false;
+    } catch (error) {
+      if (id !== settingsRequest) return;
+      if ([401,403].includes(error.status)) return onAuthorizationError();
+      info.textContent = '无法确认设置或版本已变化，请点击“读取最新配置”。';
+    }
+  }
+  $('saveVoucherSettings').onclick = () => {
+    const ttl = $('voucherTtl'), enabled = $('voucherEnabled').checked;
+    if (!settings || !ttl.reportValidity()) return;
+    if (ttl.valueAsNumber === settings.ttl && enabled === !!settings.enabled) return;
+    if (confirm('保存出码设置？当前所有动态码将立即失效，优惠券不受影响。'))
+      void loadSettings({revision:settings.revision,enabled,ttl:ttl.valueAsNumber});
+  };
   function versions(id, history, format) {
     const select = $(id);
     select.replaceChildren();
@@ -97,6 +124,10 @@ export function setupPoolEditor(api, onAuthorizationError) {
       };
       row.append(adjust);
     }
+    const units = input('最低购买（条）', p.minUnits ?? 1, 1, 999);
+    const stackLabel = document.createElement('label'), stack = document.createElement('input');
+    stack.type = 'checkbox'; stack.checked = !!p.stackable;
+    stackLabel.append(stack,' 可叠加普通折扣'); row.append(stackLabel);
     const label = document.createElement('label'), active = document.createElement('input');
     active.type = 'checkbox'; active.checked = p.active; label.append(active, ' 启用');
     const del = document.createElement('button');
@@ -105,7 +136,7 @@ export function setupPoolEditor(api, onAuthorizationError) {
     const note = document.createElement('small');
     note.textContent = p.used == null ? '新增' : '累计已发 ' + p.used + ' · 预留 ' + p.held + ' · 剩余 ' + (p.stock === null ? '不限' : p.stock-p.used-p.held);
     row.append(label, del, note); items.append(row);
-    row.values = () => ({ stockKey:p.stockKey, delay:delay.valueAsNumber, cents:cents(amount), weight:weight.valueAsNumber, days:days.valueAsNumber,
+    row.values = () => ({ minUnits:units.valueAsNumber, stackable:stack.checked, stockKey:p.stockKey, delay:delay.valueAsNumber, cents:cents(amount), weight:weight.valueAsNumber, days:days.valueAsNumber,
       stock:stock.value === '' ? null : stock.valueAsNumber, active:active.checked });
   }
   function values() { return [...items.children].map(row => row.values()); }
@@ -157,11 +188,11 @@ export function setupPoolEditor(api, onAuthorizationError) {
   }
   function reload() {
     if (dirty && !confirm('放弃未发布的改动？')) { choice.value = current.pool; return; }
-    current = null; dirty = false; void load(); if (!policy) void control();
+    current = null; dirty = false; void load(); if (!policy) void control(); if (!settings) void loadSettings();
   }
   panel.ontoggle = () => { if (panel.open && !current && !choice.disabled) reload(); };
   choice.onchange = reload;
-  $('reloadPool').onclick = () => { reload(); if (policy) void control(); };
+  $('reloadPool').onclick = () => { reload(); if (policy) void control(); if (settings) void loadSettings(); };
   form.oninput = changed;
   $('poolAdd').onclick = () => {
     addRow({ delay:Number(current.pool === 'PURCHASE'), cents:100, weight:1, days:current.pool === 'WELCOME' ? 14 : 30, active:true, stock:null });
@@ -187,6 +218,8 @@ export function setupPoolEditor(api, onAuthorizationError) {
     }
   };
   return () => {
+    ++settingsRequest; settings = null; $('voucherSettings').hidden = true;
+    $('voucherSettingsStatus').textContent = ''; $('voucherTtl').value = ''; $('voucherEnabled').checked = false;
     ++generation; policy = null; $('clubControl').hidden = true;
     $('controlHistory').replaceChildren(); $('poolHistory').replaceChildren();
     ++sequence; lock(false); current = null; dirty = false;

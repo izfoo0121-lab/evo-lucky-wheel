@@ -419,17 +419,19 @@ export async function spinWheelAuthenticated(
 }
 
 export async function listUserCoupons(db: D1Database, userId: string, cursor: string | null = null) {
-  // Do not expose redemption codes on this read-only screen.
+  // The list never contains permanent or temporary credentials.
   const result = await db.prepare(`SELECT c.id, c.discount_cents, c.discount_bps, c.created_at,
-    c.expires_at, c.status, p.pool, c.min_spend_cents, COALESCE(c.starts_at,c.created_at) AS startsAt,
+    c.expires_at, c.status, p.pool, c.min_spend_cents,
+    t.min_units AS minUnits,t.stackable,(SELECT enabled FROM voucher_settings WHERE id=1) AS codesEnabled, COALESCE(c.starts_at,c.created_at) AS startsAt,
     CASE WHEN p.pool='LEGACY' THEN c.title END AS legacyTitle,
     CASE WHEN p.pool='LEGACY' THEN p.description END AS legacyTerms
     FROM coupons c JOIN wheel_prizes p ON p.id=c.prize_id
+    LEFT JOIN coupon_terms t ON t.coupon_id=c.id
     WHERE c.user_id=? AND (? IS NULL OR (c.created_at,c.id) <
       (SELECT created_at,id FROM coupons WHERE user_id=? AND id=?))
     ORDER BY c.created_at DESC,c.id DESC LIMIT 31`)
     .bind(userId,cursor,userId,cursor).all<Pick<CouponRow,'id'|'discount_cents'|'discount_bps'|'created_at'|
-      'expires_at'|'status'|'min_spend_cents'> & {pool:WheelPrizeRow['pool']; startsAt:number; legacyTitle:string|null; legacyTerms:string|null}>();
+      'expires_at'|'status'|'min_spend_cents'> & {pool:WheelPrizeRow['pool']; startsAt:number; legacyTitle:string|null; legacyTerms:string|null; minUnits:number|null;stackable:number|null;codesEnabled:number}>();
   const now = nowSeconds();
   const coupons = result.results.slice(0,30).map(row => {
     const status = row.status !== 'ISSUED' ? row.status :

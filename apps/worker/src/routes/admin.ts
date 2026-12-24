@@ -1,3 +1,4 @@
+import { voucherSettings } from '../services/voucher-codes.ts';
 import { controls, readPool, publishPool } from '../services/club-pools.ts';
 import { latestOwnerCode, ownerOtp } from '../lib/staging-otp.ts';
 import { getAccess, presentAccess, updateAccess, listGrants } from '../services/ticket-grants.service.ts';
@@ -62,3 +63,10 @@ async function readObject(req: { json: () => Promise<unknown> }): Promise<Record
 adminRoutes.get('/salesmen/:id/access', async c => c.json({salesman:presentAccess(await getAccess(c.env,c.req.param('id')))}));
 adminRoutes.put('/salesmen/:id/access', async c => c.json(await updateAccess(c.env,c.req.param('id'),await readObject(c.req))));
 adminRoutes.get('/ticket-grants', async c => c.json(await listGrants(c.env,c.req.query('salesmanId'),c.req.query('limit'),c.req.query('offset'))));
+
+adminRoutes.get('/voucher-settings', async c => {
+  c.header('Cache-Control','private, no-store');
+  return c.json(await voucherSettings(c.env.DB));
+});
+adminRoutes.put('/voucher-settings', async c =>
+  c.json(await voucherSettings(c.env.DB,await readObject(c.req))));

@@ -52,3 +52,118 @@ test('legacy money keeps the original marker and never guesses RM for unknown am
     }
   }
 });
+
+test('voucher presentation, cancellation and purchase conditions are trilingual',()=>{
+  for(const label of ["Menjana kod…","Terlalu banyak permintaan. Tunggu sebentar.","Kod tidak tersedia. Kemas kini baucar dan cuba lagi.","Kod dibatalkan. Baucar masih belum digunakan.","Pembatalan belum disahkan. Cuba lagi.","Tunjukkan kepada jurujual EVO","Kod enam digit","Jana kod baharu","Batalkan kod","Penjanaan kod belum disahkan. Kod mungkin masih aktif. Jana semula untuk menggantikannya.","Status kod belum disahkan. Kod mungkin masih aktif. Semakan akan dicuba semula.","Kod tamat atau tidak aktif. Jana kod baharu.","Baki masa","Minimum {0} pek EVO (10 bungkus setiap pek)","Boleh digabungkan dengan diskaun biasa.","Tidak boleh digabungkan dengan diskaun biasa.","Tertakluk pada syarat asal semasa baucar dikeluarkan.","Tunjukkan kod","Penjanaan kod dijeda.","Kod baharu membatalkan kod sebelumnya. Jangan kongsi tangkap layar."]) {
+    const value=message(label,3);
+    assert.match(translate(value,'zh'),/[一-龥]/);
+    assert.notEqual(translate(value,'ms'),translate(value,'en'));
+    if (label.includes('{0}')) for(const lang of ['ms','zh','en']) assert.match(translate(value,lang),/3/);
+  }
+});
+
+const unavailable=(status:number)=>Object.assign(new Error(),{status,code:status===409?'VOUCHER_UNAVAILABLE':undefined});
+const flush=()=>new Promise<void>(resolve=>setImmediate(resolve));
+async function voucherScreen(t:import('node:test').TestContext){
+  const source=await read('js/vouchers.js');
+  const {createVouchers}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+  const buttons=new Map<string,()=>Promise<void>>();
+  let visible=false,notice='',resume=()=>{},tick=()=>{},posts=0;
+  const element=()=>({
+    classList:{contains:()=>false,add:()=>{}},querySelector:()=>null,setAttribute:()=>{},
+    replaceChildren(){visible=false;buttons.clear();},
+    append(...nodes:any[]){for(const node of nodes) if(node.onclick) buttons.set(node.textContent,node.onclick);}
+  });
+  const root=element();
+  const doc={documentElement:{lang:'en'},getElementById:()=>root,createElement:element,
+    addEventListener:(_:string,fn:()=>void)=>{resume=fn;}};
+  Object.defineProperty(globalThis,'document',{value:doc,configurable:true});
+  t.after(()=>{Reflect.deleteProperty(globalThis,'document');});
+  t.mock.method(globalThis,'setInterval',(fn:()=>void)=>{tick=fn;});
+  const now=Math.floor(Date.now()/1000);
+  const pair={id:'vc_'+'a'.repeat(24),pin:'123456',qr:'EVO1:'+'b'.repeat(32),now,expiresAt:now+120};
+  const replies:{issue:unknown,cancel:unknown,status:unknown}={issue:pair,cancel:{ok:true},status:{now,expiresAt:pair.expiresAt}};
+  const view=createVouchers({getToken:()=>'member',ui:{set:(_:string,s:string)=>{notice=s;},text:(s:string)=>s},
+    renderQrSvg:()=>{visible=true;return '';},
+    api:async(path:string,options:{method?:string})=>{
+      if(path.endsWith('/coupons'))return {now,coupons:[{id:'a',status:'ISSUED',pool:'WELCOME',codesEnabled:true,created_at:now,expires_at:now+600}]};
+      if(options.method==='POST')posts++;
+      const result=path.endsWith('/cancel')?replies.cancel:options.method==='POST'?replies.issue:replies.status;
+      if(result instanceof Error)throw result;
+      return result;
+    }});
+  t.after(()=>view.close());
+  await view.load();
+  return {buttons,replies,pair,get notice(){return notice;},get visible(){return visible;},get posts(){return posts;},
+    resume:async()=>{resume();await flush();},poll:async()=>{for(let i=0;i<10;i++)tick();await flush();}};
+}
+
+test('temporary status failures hide both credentials until confirmed and keep cancellation available',async t=>{
+  const v=await voucherScreen(t);
+  await v.buttons.get('Tunjukkan kod')!();
+  assert.ok(v.visible);
+  v.replies.status=unavailable(503);
+  await v.poll();
+  assert.equal(v.visible,false);
+  assert.match(v.notice,/belum disahkan/);
+  assert.ok(v.buttons.has('Batalkan kod'));
+  v.replies.status=v.pair;await v.resume();
+  assert.ok(v.visible);
+  assert.equal(v.posts,1);
+  v.replies.status=unavailable(0);await v.resume();
+  assert.equal(v.visible,false);
+  assert.ok(v.buttons.has('Jana kod baharu'));
+  v.replies.status=unavailable(409);await v.resume();
+  assert.match(v.notice,/Kod tamat/);
+  assert.equal(v.buttons.has('Batalkan kod'),false);
+});
+
+test('invalid issue payloads never render and manual retry can replace an unseen code',async t=>{
+  const v=await voucherScreen(t);
+  for(const bad of [null,{},...[{id:'bad'},{pin:123456},{pin:'12345'},{qr:'wrong'},{now:null},
+    {expiresAt:v.pair.now},{expiresAt:v.pair.now+301}].map(fields=>({...v.pair,...fields}))]){
+    v.replies.issue=bad;
+    await v.buttons.get('Tunjukkan kod')!();
+    assert.equal(v.visible,false);
+    assert.match(v.notice,/mungkin masih aktif/);
+  }
+  v.replies.issue=v.pair;
+  await v.buttons.get('Tunjukkan kod')!();
+  assert.ok(v.visible);
+  v.replies.issue={};v.replies.status={};
+  await v.buttons.get('Jana kod baharu')!();await flush();
+  assert.equal(v.visible,false);
+  v.replies.status=unavailable(409);await v.resume();
+  assert.match(v.notice,/mungkin masih aktif/);
+  assert.ok(v.buttons.has('Tunjukkan kod'));
+});
+
+test('ambiguous cancellation needs valid status before redisplay and explicit success on retry',async t=>{
+  const v=await voucherScreen(t);
+  await v.buttons.get('Tunjukkan kod')!();
+  for(const bad of [{},{ok:'true'},{ok:false},null,unavailable(503)]){
+    v.replies.cancel=bad;v.replies.status={};
+    await v.buttons.get('Batalkan kod')!();await flush();
+    assert.equal(v.visible,false);
+    assert.ok(v.buttons.has('Batalkan kod'));
+    assert.match(v.notice,/belum disahkan/);
+    v.replies.status=v.pair;await v.resume();
+    assert.ok(v.visible);
+    assert.match(v.notice,/Pembatalan belum disahkan/);
+  }
+  v.replies.cancel={ok:true};
+  await v.buttons.get('Batalkan kod')!();
+  assert.match(v.notice,/Kod dibatalkan/);
+  assert.equal(v.visible,false);
+});
+
+test('lost cancellation acknowledgement immediately checks status without issuing a new code',async t=>{
+  const v=await voucherScreen(t);
+  await v.buttons.get('Tunjukkan kod')!();
+  v.replies.cancel=unavailable(503);v.replies.status=unavailable(409);
+  await v.buttons.get('Batalkan kod')!();await flush();
+  assert.equal(v.visible,false);
+  assert.match(v.notice,/Kod tamat/);
+  assert.equal(v.posts,2);
+  assert.ok(v.buttons.has('Tunjukkan kod'));
+});

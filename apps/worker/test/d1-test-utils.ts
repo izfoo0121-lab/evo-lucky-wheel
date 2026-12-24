@@ -3,9 +3,9 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Env } from '../src/types.ts';
 
-export function createD1Shim() {
+export function createD1Shim(beforeMigration?: string) {
   const sqlite = new DatabaseSync(':memory:');
-  const migrationSql = fs.readdirSync(path.resolve(import.meta.dirname, '../migrations')).filter(f => f.endsWith('.sql')).sort().map(f => fs.readFileSync(path.resolve(import.meta.dirname, '../migrations', f), 'utf8')).join('\n');
+  const migrationSql = fs.readdirSync(path.resolve(import.meta.dirname, '../migrations')).filter(f => f.endsWith('.sql') && (!beforeMigration || f < beforeMigration)).sort().map(f => fs.readFileSync(path.resolve(import.meta.dirname, '../migrations', f), 'utf8')).join('\n');
   const seedSql = fs.readFileSync(
     path.resolve(import.meta.dirname, '../seed.sql'),
     'utf8'

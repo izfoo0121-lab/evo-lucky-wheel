@@ -16,7 +16,7 @@
 #poolEditor .input { margin-top:6px;min-width:0 }
 @media(max-width:720px){.pool-row,.pool-limit{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
-#clubControl { min-width:0;margin:20px 0;border:1px solid var(--border);border-radius:12px }
+#clubControl, #voucherSettings { min-width:0;margin:20px 0;border:1px solid var(--border);border-radius:12px }
 #poolPanel select { max-width:100%;min-width:0 }
 #poolPanel .pool-limit { margin:14px 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)) }
 #poolPanel .pool-row { grid-template-columns:repeat(auto-fit,minmax(min(100%,116px),1fr)) }
