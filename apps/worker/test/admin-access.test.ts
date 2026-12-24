@@ -6,13 +6,15 @@ import { runInNewContext } from 'node:vm';
 // Execute the actual admin page module against its form controls; network handlers are not invoked.
 const source = (await readFile(new URL('../../web/public/js/admin.js', import.meta.url), 'utf8')).replace(/^import[^\n]*\n/gm, '');
 const editor = (await readFile(new URL('../../web/public/js/admin-pools.js', import.meta.url), 'utf8')).replace('export function', 'function');
+const receipts = (await readFile(new URL('../../web/public/js/redemptions.js', import.meta.url), 'utf8')).replaceAll('export function', 'function');
+const modules = 'const receiptHistory=(()=>{'+receipts+';return receiptHistory;})();\n'+editor;
 function form() {
   const controls = new Map<string, any>();
   const get = (id: string) => {
     if (!controls.has(id)) controls.set(id, { value: '', hidden: false, required: false, textContent: '', addEventListener() {} });
     return controls.get(id);
   };
-  const render = runInNewContext(editor + '\n' + source + '\nshowAccess;', {
+  const render = runInNewContext(modules + '\n' + source + '\nshowAccess;', {
     document: { getElementById: get }, window: { addEventListener() {} },
   });
   return { get, render };
@@ -37,7 +39,7 @@ test('switching access forms keeps first-time password required and configured p
 });
 
 test('admin errors stay in Chinese even when the server returns English', () => {
-  const message = runInNewContext(editor + '\n' + source + '\nadminErrorText;', {
+  const message = runInNewContext(modules + '\n' + source + '\nadminErrorText;', {
     document: { getElementById: () => ({ addEventListener() {} }) }, window: { addEventListener() {} },
   });
   assert.match(message({ code: 'ADMIN_FORBIDDEN' }), /管理密钥/);

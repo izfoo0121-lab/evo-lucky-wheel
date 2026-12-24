@@ -8,6 +8,7 @@ const messages = {
   CUSTOMER_NOT_FOUND: '找不到已验证手机号的会员，请核对会员编号。',
   INVALID_SALE_REFERENCE: '单据编号须为 3 至 80 个字符，以英文字母或数字开头。可使用空格、下划线、英文句点、斜杠和连字符。',
   INVALID_PURCHASE_QUANTITY: '购买数量须为 1 至 1,000,000 之间的整数。',
+  INVOICE_CONFLICT: '单据与核销记录的销售员、会员或条数不符，请核对。',
   SALE_REFERENCE_EXISTS: '该单据已发放过抽奖机会，请核对发放记录。',
   QUOTA_EXCEEDED: '发放额度不足，请刷新额度或联系管理员。',
   RATE_LIMITED: '操作过于频繁，请稍后再试。',
@@ -67,7 +68,7 @@ export function createSalesmanFlow({ api, key = () => crypto.randomUUID() }) {
       return data;
     } catch (error) {
       // Only a first definitive rejection proves this request did not commit. A retry may follow a lost success.
-      const rejections = { INVALID_MEMBER_CODE: 400, INVALID_SALE_REFERENCE: 400, INVALID_PURCHASE_QUANTITY: 400, INVALID_IDEMPOTENCY_KEY: 400, CUSTOMER_NOT_FOUND: 404, SALE_REFERENCE_EXISTS: 409, QUOTA_EXCEEDED: 409 };
+      const rejections = { INVOICE_CONFLICT: 409, INVALID_MEMBER_CODE: 400, INVALID_SALE_REFERENCE: 400, INVALID_PURCHASE_QUANTITY: 400, INVALID_IDEMPOTENCY_KEY: 400, CUSTOMER_NOT_FOUND: 404, SALE_REFERENCE_EXISTS: 409, QUOTA_EXCEEDED: 409 };
       if (generation === epoch && !retryingUnknownOutcome && Object.hasOwn(rejections, error.code) && rejections[error.code] === error.status) state.pending = null;
       throw error;
     } finally { if (generation === epoch) state.busy = false; }

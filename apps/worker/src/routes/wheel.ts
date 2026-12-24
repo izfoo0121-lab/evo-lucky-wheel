@@ -1,4 +1,4 @@
-import { issueVoucherCode, cancelCode, readCode, unavailable } from '../services/voucher-codes.ts';
+import { issueVoucherCode, cancelCode, checkRedeemed, readCode, unavailable } from '../services/voucher-codes.ts';
 import { Hono } from 'hono';
 import { AppError } from '../db/helpers.ts';
 import { sanitizeUser } from '../services/auth.service.ts';
@@ -112,7 +112,10 @@ wheelRoutes.post('/coupons/:couponId/code',requireUserAuth,async c=>{
 wheelRoutes.get('/codes/:id',requireUserAuth,async c=>{
   c.header('Cache-Control','private, no-store');
   const code=await readCode(c.env.DB,c.get('userId'),c.req.param('id'));
-  if(!code) throw unavailable();
+  if(!code) {
+    await checkRedeemed(c.env.DB,c.get('userId'),c.req.param('id'));
+    throw unavailable();
+  }
   return c.json(code);
 });
 wheelRoutes.post('/codes/:id/cancel',requireUserAuth,async c=>{

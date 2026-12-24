@@ -1,3 +1,4 @@
+import { reviewReceipt, history } from '../services/club-redemptions.ts';
 import { voucherSettings } from '../services/voucher-codes.ts';
 import { controls, readPool, publishPool } from '../services/club-pools.ts';
 import { latestOwnerCode, ownerOtp } from '../lib/staging-otp.ts';
@@ -70,3 +71,10 @@ adminRoutes.get('/voucher-settings', async c => {
 });
 adminRoutes.put('/voucher-settings', async c =>
   c.json(await voucherSettings(c.env.DB,await readObject(c.req))));
+
+adminRoutes.get('/club-redemptions',async c=>{
+  c.header('Cache-Control','private, no-store');
+  return c.json(await history(c.env.DB,c.req.query('salesmanId'),c.req.query()));
+});
+adminRoutes.put('/club-redemptions/:id',async c=>
+  c.json(await reviewReceipt(c.env.DB,c.req.param('id'),await readObject(c.req))));

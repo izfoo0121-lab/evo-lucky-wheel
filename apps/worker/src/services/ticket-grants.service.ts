@@ -65,6 +65,7 @@ export async function createGrant(env:Env,id:string,version:number,input:Record<
  catch(error) {
   const raced=await replay();if(raced)return raced;
   const message=String(error);
+  if(message.includes('CLUB_INVOICE_MISMATCH'))throw new AppError(409,'INVOICE_CONFLICT','Check voucher invoice');
   if(message.includes('GRANT_SESSION_INVALID'))throw new AppError(401,'INVALID_SALESMAN_TOKEN','Session expired or invalid');
   if(message.includes('GRANT_CUSTOMER_INVALID'))throw new AppError(404,'CUSTOMER_NOT_FOUND','Active phone-verified customer not found');
   if(message.includes('GRANT_QUOTA_EXCEEDED'))throw new AppError(409,'QUOTA_EXCEEDED','Daily or lifetime ticket limit reached');

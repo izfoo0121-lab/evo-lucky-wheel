@@ -1,3 +1,4 @@
+import { setupCheckout } from './redemptions.js';
 import { apiRequest } from './api.js';
 import { createSalesmanFlow, salesmanErrorText } from './salesman-flow.js';
 const $ = id => document.getElementById(id);
@@ -18,7 +19,8 @@ function render() {
   $('customer').textContent = s.customer ? `请核对会员编号 ${s.customer.memberCode} 和手机号 ${s.customer.maskedPhone}` : '请顾客出示 EVO 会员编号。';
   if (s.receipt) $('receipt').textContent = `已发放 ${s.receipt.tickets ?? 1} 次抽奖机会\n单据编号 ${s.receipt.saleReference}\n发放编号 ${s.receipt.id}\n请顾客刷新剩余抽奖次数。`;
 }
-function logout() { flow.logout(); refreshSequence++; lookupBusy = false; $('password').value = ''; $('grantRows').replaceChildren(); $('receipt').textContent = ''; $('quota').textContent = ''; $('historyStatus').textContent = ''; $('lookupForm').reset(); $('grantForm').reset(); render(); }
+const checkout=setupCheckout(flow.request,logout);
+function logout() { checkout.reset(); flow.logout(); refreshSequence++; lookupBusy = false; $('password').value = ''; $('grantRows').replaceChildren(); $('receipt').textContent = ''; $('quota').textContent = ''; $('historyStatus').textContent = ''; $('lookupForm').reset(); $('grantForm').reset(); render(); }
 function fail(error, generation) {
   if (!flow.isCurrent(generation)) return;
   if (error.code !== 'INVALID_CREDENTIALS' && [401, 403].includes(error.status)) {
@@ -58,9 +60,16 @@ for (const form of document.querySelectorAll('form')) {
       memberCode: '请输入顾客的会员编号。',
       saleReference: '请输入 3 至 80 个字符的单据编号或临时编号。',
       purchaseQuantity: '请输入 1 至 1,000,000 之间的整数。',
+      useMember:'请输入会员编号。',
+      usePin:'请输入六位动态码。',
+      useQty:'请核对最低购买条数并输入整数。',
+      useInvoice:'请输入正式 AutoCount 单据编号。',
+      useAmount:'金额需达到最低消费和抵扣面额，最多两位小数。',
+      useCheck:'请确认会员、单据和用券条件。',
       confirmed: '请核对购买凭证并勾选确认框。',
     };
-    status(hints[first.id] || '请检查提示的输入项。', true);
+    if(form.id==='useForm'||form.id==='lockForm') $('useStatus').textContent=hints[first.id]||'请检查输入项。';
+    else status(hints[first.id] || '请检查提示的输入项。', true);
     first.focus();
   }, true);
 }
@@ -68,7 +77,7 @@ $('loginForm').addEventListener('submit', async event => {
   event.preventDefault(); if (loginBusy) return; loginBusy = true; event.submitter.disabled = true;
   const password = $('password').value; $('password').value = '';
   const promise = flow.login($('code').value.trim().toUpperCase(), password); const generation = flow.current();
-  try { await promise; if (!flow.isCurrent(generation)) return; render(); status('登录成功。'); await refresh(0); }
+  try { await promise; if (!flow.isCurrent(generation)) return; render(); status('登录成功。'); void checkout.load(); await refresh(0); }
   catch (error) { fail(error, generation); } finally { loginBusy = false; event.submitter.disabled = false; }
 });
 $('memberCode').addEventListener('input', () => { flow.clearCustomer(); $('confirmed').checked = false; render(); });

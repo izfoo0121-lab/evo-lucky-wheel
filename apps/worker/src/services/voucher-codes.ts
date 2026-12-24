@@ -53,7 +53,14 @@ export function readCode(db:D1Database,userId:string,id:string) {
     WHERE id=? AND user_id=?`).bind(id,userId).first<{expiresAt:number;now:number}>();
 }
 
+export async function checkRedeemed(db:D1Database,userId:string,id:string) {
+  const used=await db.prepare(`SELECT 1 FROM voucher_codes v JOIN coupons c ON c.id=v.coupon_id
+    WHERE v.id=? AND c.user_id=? AND c.status='REDEEMED'`).bind(id,userId).first();
+  if (used) throw new AppError(409,'VOUCHER_REDEEMED','Voucher already used');
+}
+
 export async function cancelCode(db:D1Database,userId:string,id:string) {
   await db.prepare(`UPDATE voucher_codes SET revoked=1 WHERE id=? AND coupon_id IN
     (SELECT id FROM coupons WHERE user_id=?)`).bind(id,userId).run();
+  await checkRedeemed(db,userId,id);
 }

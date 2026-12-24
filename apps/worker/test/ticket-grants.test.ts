@@ -103,3 +103,138 @@ test('disabled salesman quota-only edits preserve password and revocation while 
  assert.equal((await s.req('/salesman/me','GET',undefined,a.token)).status,401);
  assert.equal((await s.req('/salesman/login','POST',{code:'ALICE',password})).status,200);
 });
+
+async function checkout(t:Parameters<typeof setup>[0]){
+ const s=setup(t),a=await s.add(),b=await s.add('BOB');
+ const token=await signJwt({sub:'customer',role:'user'},s.env.JWT_SECRET);
+ s.sqlite.exec(`INSERT INTO coupons(id,code,prize_id,title,user_id,discount_cents,expires_at,created_at)
+   VALUES('first','TEST1','club_0_0','Club','customer',200,unixepoch()+900,unixepoch()),
+   ('next','TEST2','club_0_0','Club','customer',100,unixepoch()+900,unixepoch());
+   UPDATE coupon_terms SET min_units=2 WHERE coupon_id='first';`);
+ const issue=async(id='first')=>await (await s.req('/wheel/coupons/'+id+'/code','POST',{},token)).json() as any;
+ const pair=await issue();
+ assert.ok(pair.qr);
+ const base='/salesman/redemptions';
+ const lock=(code=pair.qr,seller=a.token,memberCode='MEMBER01')=>s.req(base+'/lock','POST',{code,memberCode},seller);
+ const input={...s.body,quantity:3,amountCents:5100,stacked:false,confirmed:true};
+ const confirm=(id:string,body:object=input,seller=a.token)=>s.req(base+'/'+id+'/confirm','POST',body,seller);
+ const count=()=>s.sqlite.prepare('SELECT count(*) n FROM club_redemptions').get()!.n;
+ return {...s,token,a,b,pair,base,issue,lock,input,confirm,count};
+}
+
+test('QR and PIN compete for one lock, one atomic redemption and a scoped replay',async t=>{
+ const s=await checkout(t);
+ assert.equal((await s.lock(s.pair.pin,s.a.token,'OTHER')).status,409);
+ assert.equal((await s.lock(s.pair.pin,s.a.token,'')).status,400);
+ assert.equal((await s.lock(s.pair.qr,s.token)).status,401);
+ const results=await Promise.all([s.lock(),s.lock(s.pair.pin,s.b.token)]);
+ assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+ const winner=results[0]!.ok?s.a:s.b,other=winner===s.a?s.b:s.a;
+ const {lock}=await results.find(r=>r.ok)!.json() as any;
+ assert.equal(lock.min_units,2);
+ assert.equal(lock.phone_tail,'0123');
+ assert.equal((await (await s.lock(s.pair.pin,winner.token)).json() as any).lock.id,lock.id);
+ await s.req(s.base+'/'+lock.id+'/release','POST',{},other.token);
+ assert.equal((await s.confirm(lock.id,s.input,other.token)).status,409);
+ for(const changes of [{quantity:1},{stacked:true},{amountCents:199},{confirmed:false},{quantity:1.2},{memberCode:'OTHER'}])
+   assert.equal((await s.confirm(lock.id,{...s.input,...changes},winner.token)).status,400);
+ assert.equal(s.count(),0);
+ const receipts=await Promise.all([1,2].map(async()=>await (await s.confirm(lock.id,s.input,winner.token)).json() as any));
+ assert.deepEqual(receipts.map(r=>r.replayed).sort(),[false,true]);
+ assert.equal(receipts[0].receipt.discount_cents,200);
+ assert.equal((await s.confirm(lock.id,{...s.input,quantity:4},winner.token)).status,409);
+ assert.equal((await s.lock()).status,409);
+ const path='/wheel/codes/'+s.pair.id;
+ for(const r of [await s.req(path,'GET',undefined,s.token),await s.req(path+'/cancel','POST',{},s.token)]){
+   assert.equal(r.status,409);
+   assert.equal((await r.json() as any).error.code,'VOUCHER_REDEEMED');
+ }
+ const stranger=await signJwt({sub:'user_demo_ref',role:'user'},s.env.JWT_SECRET);
+ assert.equal((await (await s.req(path,'GET',undefined,stranger)).json() as any).error.code,'VOUCHER_UNAVAILABLE');
+ assert.equal(s.count(),1);
+ assert.equal(s.sqlite.prepare("SELECT status FROM coupons WHERE id='first'").get()!.status,'REDEEMED');
+ assert.equal((await (await s.req(s.base,'GET',undefined,other.token)).json() as any).total,0);
+ assert.equal(s.sqlite.prepare('SELECT count(*) n FROM ticket_grants').get()!.n,0);
+ assert.equal(s.sqlite.prepare('SELECT count(*) n FROM salesman_acquisitions').get()!.n,0);
+});
+
+test('expired, released, rotated, cancelled and paused locks cannot spend',async t=>{
+ const s=await checkout(t);
+ for(const kind of ['expiry','release','rotation','cancel','pause']){
+   const code=await s.issue();
+   const {lock}=await (await s.lock(code.qr)).json() as any;
+   if(kind==='expiry')s.sqlite.exec('UPDATE club_locks SET expires_at=unixepoch()');
+   if(kind==='release')await s.req(s.base+'/'+lock.id+'/release','POST',{},s.a.token);
+   if(kind==='rotation')await s.issue();
+   if(kind==='cancel')await s.req('/wheel/codes/'+code.id+'/cancel','POST',{},s.token);
+   if(kind==='pause')await s.req('/admin/voucher-settings','PUT',{enabled:false,revision:1,ttl:100});
+   assert.equal((await s.confirm(lock.id)).status,409);
+ }
+ assert.equal(s.count(),0);
+});
+
+test('invoice identity agrees with grants in both directions, one voucher per invoice, review is admin-only',async t=>{
+ const s=await checkout(t);
+ const grant=(q:number,ref:string,key:string)=>s.req('/salesman/grants','POST',{...s.body,purchaseQuantity:q,saleReference:ref},s.a.token,key);
+ const {lock}=await (await s.lock()).json() as any;
+ assert.equal((await s.confirm(lock.id)).status,200);
+ assert.equal((await grant(4,'INV-001','grant-wrong')).status,409);
+ assert.equal((await grant(3,'INV-001','grant-right')).status,200);
+ const other=await s.issue('next');
+ const second=(await (await s.lock(other.pin)).json() as any).lock;
+ assert.equal((await s.confirm(second.id,{...s.input,saleReference:' inv-001 '})).status,409);
+ assert.equal((await grant(4,'INV-002','grant-next')).status,200);
+ assert.equal((await s.confirm(second.id,{...s.input,saleReference:'INV-002'})).status,409);
+ assert.equal((await s.confirm(second.id,{...s.input,saleReference:'INV-002',quantity:4})).status,200);
+ const path='/admin/club-redemptions';
+ const body={previous:'PENDING',decision:'MATCHED',revision:0};
+ for(const method of ['GET','PUT']){
+   const r=await app.request('/api'+path+(method==='PUT'?'/'+lock.id:''),{method,headers:{Authorization:'Bearer '+s.a.token}},s.env);
+   assert.equal(r.status,403);
+ }
+ assert.equal((await s.req(path+'/'+lock.id,'PUT',body)).status,200);
+ assert.equal((await s.req(path+'/'+lock.id,'PUT',{...body,decision:'FLAGGED'})).status,409);
+ const data=await (await s.req(path+'?review=MATCHED&invoice=inv-001')).json() as any;
+ assert.equal(data.total,1);assert.equal(data.discount,200);
+ assert.equal(s.sqlite.prepare('SELECT count(*) n FROM club_review_log').get()!.n,1);
+ assert.equal((await s.req(path+'/'+lock.id,'PUT',{previous:'MATCHED',decision:'PENDING',revision:1})).status,200);
+ assert.equal((await s.req(path+'/'+lock.id,'PUT',body)).status,409);
+ assert.equal(s.count(),2);
+});
+
+test('failed settlement rolls back and disabled salesman loses the lock',async t=>{
+ const s=await checkout(t);
+ const {lock}=await (await s.lock()).json() as any;
+ s.sqlite.exec("CREATE TRIGGER rollback_club BEFORE UPDATE OF status ON coupons BEGIN SELECT RAISE(ABORT,'test rollback'); END");
+ assert.equal((await s.confirm(lock.id)).status,500);
+ assert.equal(s.count(),0);
+ s.sqlite.exec("DROP TRIGGER rollback_club; UPDATE salesmen SET is_active=0 WHERE code='ALICE'");
+ assert.equal((await s.confirm(lock.id)).status,401);
+ assert.equal((await s.lock(s.pair.pin,s.b.token)).status,200);
+});
+
+test('different vouchers racing on one invoice spend only one, and a second invoice can use the other',async t=>{
+ const s=await checkout(t);
+ const pair=await s.issue('next');
+ const ids=await Promise.all([s.pair,pair].map(async p=>(await (await s.lock(p.qr)).json() as any).lock.id));
+ const results=await Promise.all(ids.map(id=>s.confirm(id)));
+ assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+ assert.equal(s.count(),1);
+ const loser=ids[results.findIndex(r=>!r.ok)];
+ assert.equal((await s.confirm(loser,{...s.input,saleReference:'INV-OTHER'})).status,200);
+ assert.equal(s.count(),2);
+ assert.deepEqual(s.sqlite.prepare('PRAGMA foreign_key_check').all(),[]);
+});
+
+test('historical Club terms, minimum spend, temporary invoice guard and lock rate limit',async t=>{
+ const s=await checkout(t);
+ s.sqlite.exec("DELETE FROM coupon_terms WHERE coupon_id='first'; UPDATE coupons SET min_spend_cents=2000 WHERE id='first'");
+ const {lock}=await (await s.lock()).json() as any;
+ assert.equal(lock.min_units,null);
+ assert.equal((await s.confirm(lock.id,{...s.input,saleReference:'tmp-'+crypto.randomUUID()})).status,400);
+ assert.equal((await s.confirm(lock.id,{...s.input,amountCents:1999})).status,400);
+ for(let i=0;i<11;i++)assert.equal((await s.lock()).status,200);
+ assert.equal((await s.lock()).status,429);
+ assert.equal((await s.confirm(lock.id,{...s.input,stacked:true,amountCents:2000})).status,200);
+ assert.equal(s.count(),1);
+});

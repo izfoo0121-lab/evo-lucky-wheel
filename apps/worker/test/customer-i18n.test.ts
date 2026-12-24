@@ -54,7 +54,7 @@ test('legacy money keeps the original marker and never guesses RM for unknown am
 });
 
 test('voucher presentation, cancellation and purchase conditions are trilingual',()=>{
-  for(const label of ["Menjana kod…","Terlalu banyak permintaan. Tunggu sebentar.","Kod tidak tersedia. Kemas kini baucar dan cuba lagi.","Kod dibatalkan. Baucar masih belum digunakan.","Pembatalan belum disahkan. Cuba lagi.","Tunjukkan kepada jurujual EVO","Kod enam digit","Jana kod baharu","Batalkan kod","Penjanaan kod belum disahkan. Kod mungkin masih aktif. Jana semula untuk menggantikannya.","Status kod belum disahkan. Kod mungkin masih aktif. Semakan akan dicuba semula.","Kod tamat atau tidak aktif. Jana kod baharu.","Baki masa","Minimum {0} pek EVO (10 bungkus setiap pek)","Boleh digabungkan dengan diskaun biasa.","Tidak boleh digabungkan dengan diskaun biasa.","Tertakluk pada syarat asal semasa baucar dikeluarkan.","Tunjukkan kod","Penjanaan kod dijeda.","Kod baharu membatalkan kod sebelumnya. Jangan kongsi tangkap layar."]) {
+  for(const label of ["Menjana kod…","Terlalu banyak permintaan. Tunggu sebentar.","Kod tidak tersedia. Kemas kini baucar dan cuba lagi.","Kod dibatalkan.","Pembatalan belum disahkan. Cuba lagi.","Tunjukkan kepada jurujual EVO","Kod enam digit","Jana kod baharu","Batalkan kod","Penjanaan kod belum disahkan. Kod mungkin masih aktif. Jana semula untuk menggantikannya.","Status kod belum disahkan. Kod mungkin masih aktif. Semakan akan dicuba semula.","Kod tamat atau tidak aktif. Jana kod baharu.","Baki masa","Minimum {0} pek EVO (10 bungkus setiap pek)","Boleh digabungkan dengan diskaun biasa.","Tidak boleh digabungkan dengan diskaun biasa.","Tertakluk pada syarat asal semasa baucar dikeluarkan.","Tunjukkan kod","Penjanaan kod dijeda.","Kod baharu membatalkan kod sebelumnya. Jangan kongsi tangkap layar."]) {
     const value=message(label,3);
     assert.match(translate(value,'zh'),/[一-龥]/);
     assert.notEqual(translate(value,'ms'),translate(value,'en'));
@@ -166,4 +166,29 @@ test('lost cancellation acknowledgement immediately checks status without issuin
   assert.match(v.notice,/Kod tamat/);
   assert.equal(v.posts,2);
   assert.ok(v.buttons.has('Tunjukkan kod'));
+});
+
+test('rate-limited rotation keeps the old pair visible and rechecks without a second POST',async t=>{
+  const v=await voucherScreen(t);
+  await v.buttons.get('Tunjukkan kod')!();
+  v.replies.issue=Object.assign(new Error(),{status:429,code:'RATE_LIMITED'});
+  await v.buttons.get('Jana kod baharu')!();await flush();
+  assert.match(v.notice,/Terlalu banyak/);
+  assert.ok(v.visible);
+  assert.equal(v.posts,2);
+  v.replies.status=unavailable(409);
+  await v.buttons.get('Jana kod baharu')!();await flush();
+  assert.equal(v.visible,false);
+  assert.match(v.notice,/Kod tamat/);
+});
+
+for(const operation of ['poll','cancel']) test('redeemed voucher cannot regenerate after '+operation,async t=>{
+  const v=await voucherScreen(t);
+  await v.buttons.get('Tunjukkan kod')!();
+  const used=Object.assign(new Error(),{status:409,code:'VOUCHER_REDEEMED'});
+  if(operation==='poll'){v.replies.status=used;await v.poll();}
+  else {v.replies.cancel=used;await v.buttons.get('Batalkan kod')!();}
+  assert.equal(v.visible,false);
+  assert.equal(v.notice,'Telah digunakan');
+  assert.equal(v.buttons.has('Tunjukkan kod'),false);
 });

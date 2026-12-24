@@ -36,6 +36,10 @@ export function createVouchers({ renderQrSvg, api, ui, getToken, errorText }) {
   function handleFailure(error,pair) {
     if (error.status===401 || error.status===403) {
       clearCode(); rows=[]; ui.set('voucherStatus','Log masuk semula untuk meneruskan.');
+    } else if (error.status===409 && error.code==='VOUCHER_REDEEMED' && pair) {
+      const item=rows.find(row=>row.id===pair.coupon);
+      if(item) item.status='REDEEMED';
+      clearCode(); ui.set('voucherStatus',states.REDEEMED);
     } else if (error.status===409 && error.code==='VOUCHER_UNAVAILABLE') {
       clearCode(); ui.set('voucherStatus',pair?.pending==='rotate' ? unknownIssue : expired);
     } else if (pair) {
@@ -86,7 +90,10 @@ export function createVouchers({ renderQrSvg, api, ui, getToken, errorText }) {
     } catch (error) {
       if (version !== request || token !== getToken()) return;
       const prior=active?.coupon===item.id ? active : null;
-      if (!error.status || error.status>=500) {
+      if (error.status===429 && error.code==='RATE_LIMITED' && prior) {
+        ui.set('voucherStatus','Terlalu banyak permintaan. Tunggu sebentar.');
+        prior.limited=true;
+      } else if (!error.status || error.status>=500) {
         // The server may have committed the rotation. Never retry a POST automatically.
         if (prior) {
           prior.pending='rotate';
@@ -102,7 +109,10 @@ export function createVouchers({ renderQrSvg, api, ui, getToken, errorText }) {
     } finally {
       if (version === request) {
         creating = false; render();
-        if (active?.pending==='rotate') void verifyCode(active);
+        if (active && (active.pending==='rotate' || active.limited)) {
+          active.limited=false;
+          void verifyCode(active);
+        }
         list.querySelector('.voucher-code')?.scrollIntoView({block:'nearest'});
       }
     }
@@ -119,7 +129,7 @@ export function createVouchers({ renderQrSvg, api, ui, getToken, errorText }) {
       const result=await api(endpoint(pair.id)+'/cancel',{method:'POST',token});
       if (result?.ok!==true) throw new Error('Invalid cancellation response');
       if (request===version && pair===active && token===getToken()) {
-        clearCode(); ui.set('voucherStatus','Kod dibatalkan. Baucar masih belum digunakan.');
+        clearCode(); ui.set('voucherStatus','Kod dibatalkan.');
       }
     } catch (error) {
       if (request===version && pair===active && token===getToken()) handleFailure(error,pair);

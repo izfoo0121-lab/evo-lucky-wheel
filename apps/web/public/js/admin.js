@@ -1,3 +1,4 @@
+import { receiptHistory } from './redemptions.js';
 import { setupPoolEditor } from './admin-pools.js';
 import { apiRequest, formatDateTime } from './api.js';
 const $ = (id) => document.getElementById(id);
@@ -70,7 +71,9 @@ $('testOtpForm').addEventListener('submit', event => {
 });
 const resetPoolEditor = setupPoolEditor((path, options) =>
   apiRequest(path, { ...options, headers: { 'X-Admin-Key': adminKey } }), logout);
+const uses=receiptHistory((path,options)=>apiRequest(path,{...options,headers:{'X-Admin-Key':adminKey}}),true,logout);
 function logout() {
+  uses.clear();
   resetPoolEditor();
   clearTestOtp();
   $('testOtpForm').reset();
@@ -84,6 +87,9 @@ function renderSales(data) {
   const filter = $('grantFilter').value; $('grantFilter').replaceChildren();
   for (const item of [{ id: '', name: '全部业务员' }, ...data.salesmen]) { const option = document.createElement('option'); option.value = item.id; option.textContent = item.name; $('grantFilter').append(option); }
   $('grantFilter').value = filter;
+  const seller=$('usesSeller').value;
+  $('usesSeller').replaceChildren(...Array.from($('grantFilter').options,o=>o.cloneNode(true)));
+  $('usesSeller').value=seller;
   $('totalVerified').textContent = String(data.totalVerified);
   $('salesCount').textContent = String(data.salesmen.length);
   $('salesRows').replaceChildren(); $('emptySales').hidden = data.salesmen.length !== 0;
@@ -143,6 +149,7 @@ $('loginForm').addEventListener('submit', (event) => {
   const config = await apiRequest('/api/auth/config').catch(() => null);
   if (generation !== session) return;
   $('testOtpPanel').hidden = !(config?.appEnv === 'staging' && config.smsProvider === 'staging_owner');
+  void uses.load();
   await loadGrants(0);
   });
 });

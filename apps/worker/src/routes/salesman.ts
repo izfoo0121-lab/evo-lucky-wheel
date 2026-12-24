@@ -1,3 +1,4 @@
+import { lockVoucher, confirmVoucher, history } from '../services/club-redemptions.ts';
 import { Hono } from 'hono';
 import { AppError } from '../db/helpers.ts';
 import { verifyJwt } from '../lib/crypto.ts';
@@ -25,3 +26,19 @@ salesmanRoutes.post('/customer',async c=>{
 });
 salesmanRoutes.post('/grants',async c=>c.json(await createGrant(c.env,c.get('salesmanId'),c.get('salesmanVersion'),await readObject(c.req),c.req.header('Idempotency-Key'))));
 salesmanRoutes.get('/grants',async c=>c.json(await listGrants(c.env,c.get('salesmanId'),c.req.query('limit'),c.req.query('offset'))));
+
+salesmanRoutes.post('/redemptions/lock',async c=>{
+  c.header('Cache-Control','private, no-store');
+  return c.json(await lockVoucher(c.env,c.get('salesmanId'),c.get('salesmanVersion'),await readObject(c.req)));
+});
+salesmanRoutes.post('/redemptions/:id/release',async c=>{
+  await c.env.DB.prepare('DELETE FROM club_locks WHERE id=? AND salesman_id=? AND token_version=?')
+    .bind(c.req.param('id'),c.get('salesmanId'),c.get('salesmanVersion')).run();
+  return c.json({ok:true});
+});
+salesmanRoutes.post('/redemptions/:id/confirm',async c=>
+  c.json(await confirmVoucher(c.env,c.get('salesmanId'),c.get('salesmanVersion'),c.req.param('id'),await readObject(c.req))));
+salesmanRoutes.get('/redemptions',async c=>{
+  c.header('Cache-Control','private, no-store');
+  return c.json(await history(c.env.DB,c.get('salesmanId'),c.req.query()));
+});

@@ -54,7 +54,7 @@ try {
   const assets = [
     'index.html', 'admin.html', 'salesman.html', 'css/app.css', 'css/customer.css', 'css/admin.css',
     'css/salesman.css', 'js/admin.js', 'js/admin-pools.js', 'js/vouchers.js', 'js/qr.js', 'js/api.js', 'js/app.js', 'js/customer-flow.js', 'js/customer-i18n.js',
-    'js/sales-attribution.js', 'js/salesman-flow.js', 'js/salesman.js', 'js/turnstile.js',
+    'js/sales-attribution.js', 'js/salesman-flow.js', 'js/salesman.js', 'js/redemptions.js', 'js/turnstile.js',
   ];
   for (const file of assets) {
     cpSync(join(root, 'apps/web/public', file), join(site, 'public', file));
