@@ -100,6 +100,74 @@ let expiryTimer;
 function checkExpiry() {
   if (flow.expireTrial()) render();
 }
+// Keep the dial and the last live result together. Replayed rewards never pin old slices.
+let winningUserId = null;
+let recoveredUserId = null;
+let previewLocked = false;
+function syncWheel(user) {
+  const pool = memberPool(user, pools);
+  if (winningUserId && (winningUserId !== user?.id || !selectedPool)) {
+    winningUserId = null;
+    ui.set('drawResult', '');
+  }
+  const held = Boolean(winningUserId && selectedPool !== pool);
+  if (recoveredUserId && recoveredUserId !== user?.id) {
+    recoveredUserId = null;
+    ui.set('drawResult', '');
+  }
+  // The recovered prize may have been retired. Never draw it on a different dial.
+  const recovered = Boolean(recoveredUserId);
+  $('wheelPanel').classList.toggle('recovered-result', recovered);
+  const preview = (held || (recovered && pools[pool].length > 0)) && user.spinTickets > 0;
+  $('nextWheelBtn').hidden = !preview;
+  $('nextWheelBtn').disabled = busy || !ready;
+  $('spinBtn').hidden = preview;
+  if (held) return;
+  if (selectedPool !== pool) {
+    selectedPool = pool;
+    prizes = [...pools[pool]];
+    wheelReady = prizes.length > 0;
+    angle = prizes.length ? Math.PI * 2 - Math.PI / prizes.length : 0; drawWheel();
+    ui.set('poolName', poolNames[pool]);
+  }
+}
+
+$('nextWheelBtn').onclick = () => {
+  if (busy || !ready || previewLocked || $('nextWheelBtn').hidden) return;
+  // The spin button occupies the same touch target after preview.
+  previewLocked = true;
+  setTimeout(() => {
+    previewLocked = false;
+    render();
+  }, 650);
+  recoveredUserId = null;
+  winningUserId = null;
+  ui.set('drawResult', '');
+  render();
+};
+
+// Stored guest data is display-only. Never add a retired prize to the live pool.
+function guestPrizeIndex(prize) {
+  if (!prize?.id) return -1;
+  return prizes.findIndex(item => item.id === prize.id && item.code === prize.code &&
+    item.prizeType === prize.prizeType && item.discountCents === prize.discountCents &&
+    item.discountBps === prize.discountBps);
+}
+
+function syncGuestDial(pending) {
+  const index = pending && !pending.claimed && !pending.uncertain
+    ? guestPrizeIndex(pending.prize) : -1;
+  $('wheelPanel').classList.toggle('guest-receipt', Boolean(pending && index < 0));
+  if (index >= 0) {
+    const target = wheelTarget(0, index, prizes.length) % (Math.PI * 2);
+    if (Math.abs(angle - target) > 1e-8) {
+      angle = target;
+      drawWheel();
+    }
+  }
+  return index;
+}
+
 function render() {
   $('language').disabled = busy;
   clearTimeout(expiryTimer);
@@ -119,16 +187,21 @@ function render() {
   $('voucherOpen').disabled = busy;
   $('voucherPanel').classList.toggle('hidden', screen !== 'vouchers');
   $('memberPanel').classList.toggle('hidden', !complete || screen === 'vouchers');
-  const pool = memberPool(user,pools);
+  const shell=document.querySelector('.shell');
+  if(shell.dataset.screen!==screen){
+    // Keep the active screen first in the reading order. Leave the security widget mounted.
+    const main=shell.querySelector('main');
+    const active=$(screen==='vouchers'?'voucherPanel':screen+'Panel');
+    if(screen!=='auth' && main.firstElementChild!==active) main.prepend(active);
+    shell.dataset.screen=screen;
+  }
+  shell.classList.toggle('joined',!!complete);
+  document.body.classList.toggle('wheel-screen', screen === 'wheel');
+  document.querySelector('.play').classList.toggle('pending-claim', Boolean(ready && pending));
+  syncWheel(user);
+  const guestIndex = syncGuestDial(ready ? pending : null);
   ui.set('ticketSources',complete ? message('Alu-aluan {0} · Pembelian {1} · Terdahulu {2}',
     Number(Boolean(user.introAvailable) && !user.pendingGuestReward),user.purchaseTickets ?? 0,user.legacyTickets ?? 0) : '');
-  if (selectedPool !== pool) {
-    selectedPool = pool;
-    prizes = [...pools[pool]];
-    wheelReady = prizes.length > 0;
-    angle = 0; drawWheel();
-    ui.set('poolName', poolNames[pool]);
-  }
   if (ready) $('retryInitBtn').classList.toggle('hidden', wheelReady);
   $('memberCode').textContent = complete ? user.referralCode || '' : '';
   $('memberTickets').textContent = complete ? String(user.spinTickets) : '0';
@@ -142,7 +215,7 @@ function render() {
   $('authActionBtn').disabled = !ready || busy;
   $('retryInitBtn').disabled = busy;
   $('ticketCount').textContent = user ? String(user.spinTickets) : token ? '—' : pending ? '0' : '1';
-  $('spinBtn').disabled = Boolean(user?.pendingGuestReward) || !ready || busy || Boolean(pending) || (!recovering && (!wheelReady || Boolean(token && (!user || user.spinTickets <= 0))));
+  $('spinBtn').disabled = previewLocked || Boolean(user?.pendingGuestReward) || !ready || busy || Boolean(pending) || (!recovering && (!wheelReady || Boolean(token && (!user || user.spinTickets <= 0))));
   ui.set('spinBtn', user?.pendingGuestReward ? 'Tuntut hadiah percubaan dahulu' : busy ? 'Sedang diproses…' : recovering ? 'Sambung putaran terakhir' : !wheelReady ? 'Roda tidak tersedia' : pending ? 'Sahkan nombor telefon dahulu' : user && user.spinTickets <= 0 ? 'Tiada baki putaran' : 'Putar sekarang');
   $('pendingClaimCard').classList.toggle('hidden', !ready || !pending);
   if (pending?.claimed) {
@@ -150,8 +223,7 @@ function render() {
   } else if (pending?.uncertain) {
     ui.set('pendingClaimText', 'Keputusan belum dapat disahkan. Muat semula halaman atau minta kod pengesahan baharu untuk nombor asal.');
   } else if (ready && pending) {
-    const index = prizes.findIndex(p => p.id === pending.prize?.id);
-    ui.set('pendingClaimText', message('Keputusan direkodkan: {0}. Sahkan nombor telefon dalam masa 30 minit selepas putaran.', prizeText(pending.prize, index)));
+    ui.set('pendingClaimText', message('Keputusan direkodkan: {0}. Sahkan nombor telefon dalam masa 30 minit selepas putaran.', prizeText(pending.prize, guestIndex)));
   }
   if (complete) {
     const phone = user.phoneE164;
@@ -174,7 +246,7 @@ function render() {
 }
 function go(next, action, response) {
   if (next === 'success') ui.set('successTitle', memberTitle(action, response));
-  screen = next; render();
+  screen = next; render(); window.scrollTo(0,0);
   if (next === 'success') $('successPanel').focus();
   if (next === 'auth') $('otpPhoneInput').focus();
 }
@@ -188,23 +260,114 @@ function openAuth() {
   salesBanner(); go('auth'); void turnstile.init();
 }
 
-const colors = ['#f59e0b', '#0ea5e9', '#10b981', '#8b5cf6', '#f43f5e', '#14b8a6'];
-function drawWheel() {
-  const canvas = $('wheelCanvas'); const ctx = canvas.getContext('2d');
-  const center = canvas.width / 2; const radius = center - 12;
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (!prizes.length) return;
-  const arc = Math.PI * 2 / prizes.length;
-  prizes.forEach((prize, index) => {
-    const start = angle - Math.PI / 2 + index * arc;
-    ctx.beginPath(); ctx.moveTo(center, center); ctx.arc(center, center, radius, start, start + arc); ctx.closePath();
-    ctx.fillStyle = colors[index % colors.length]; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#0b1020'; ctx.stroke();
-    ctx.save(); ctx.translate(center, center); ctx.rotate(start + arc / 2);
-    ctx.textAlign = 'right'; ctx.fillStyle = '#0b1020'; ctx.font = 'bold 22px sans-serif';
-    ctx.fillText(ui.text(prizeText(prize, index)), radius - 26, 7, radius * 0.65); ctx.restore();
+// Keep the prize order and the server-selected stop angle, including legacy pools.
+// Paint the enamel rim once. Only the dial and its upright captions move.
+let rim;
+function circle(ctx,x,y,r,fill) {
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();
+}
+function steel(ctx, radius) {
+  const metal=ctx.createLinearGradient(-radius*.4,-radius,radius*.4,radius);
+  for(const [position,color] of [[0,'#ffffff'],[.15,'#aaa6a9'],[.34,'#fefcfa'],[.48,'#b4b1b4'],[.52,'#757176'],[.7,'#e6e3e1'],[.91,'#fff'],[1,'#8b8588']])metal.addColorStop(position,color);
+  return metal;
+}
+function makeRim(){
+  const ring=document.createElement('canvas');
+  ring.width=ring.height=1000;
+  const ctx=ring.getContext('2d');
+  ctx.translate(500,493);
+  const metal=steel(ctx,490);
+  for(const [radius,y,finish] of [[487,18,'#33060a'],[487,10,metal],[487,0,'#e8e8e7'],[483,0,metal],
+      [468,0,'#373134'],[465,0,'#8c0711'],[434,0,'#440409'],[431,0,metal],[420,0,'#571014']])
+    circle(ctx,0,y,radius,finish);
+  for(let i=0;i<36;i++){
+    const t=i*Math.PI/18,x=449*Math.cos(t),y=449*Math.sin(t);
+    circle(ctx,x,y+2,10,'#4b0709');
+    circle(ctx,x,y,8,metal);
+    circle(ctx,x,y-1,6,'#fffce9');
+    circle(ctx,x-1,y-2,3,'#fff');
+  }
+  return ring;
+}
+function drawHub(ctx){
+  circle(ctx,0,10,119,'#24030545');
+  circle(ctx,0,0,115,'#3e1115');circle(ctx,0,0,111,steel(ctx,110));
+  circle(ctx,0,0,98,'#fffdf6');circle(ctx,0,0,94,'#690109');
+  const enamel=ctx.createRadialGradient(-22,-53,3,0,0,120);
+  enamel.addColorStop(0,'#f43e37');enamel.addColorStop(.62,'#bf0814');enamel.addColorStop(1,'#6a0009');
+  circle(ctx,0,-2,89,enamel);
+  ctx.save();ctx.transform(1,0,-.125,1,0,0);
+  const letters=new Path2D('M-78 -22H-30V-10H-63V-5H-34V5H-63V11H-30V22H-78Z M-25 -22H-10V2L0 11L10 2V-22H25V6L5 23H-5L-25 6Z M31 -22H78V22H31Z M45 -10V10H64V-10Z');
+  ctx.fillStyle='#62050c';ctx.translate(0,3);ctx.fill(letters,'evenodd');
+  ctx.translate(0,-3);ctx.fillStyle=steel(ctx,26);ctx.fill(letters,'evenodd');ctx.strokeStyle='white';ctx.lineWidth=1.6;ctx.stroke(letters);
+  ctx.restore();
+}
+function drawWheel(){
+  const canvas=$('wheelCanvas'),ctx=canvas.getContext('2d');
+  ctx.clearRect(0,0,1000,1000);
+  const empty=prizes.length===0;
+  document.querySelector('.play').classList.toggle('empty-wheel', empty);
+  if(canvas.hidden!==empty) canvas.hidden=empty;
+  if(!prizes.length) return;
+  rim??=makeRim();
+  ctx.drawImage(rim,0,0);
+  const n=prizes.length, arc=Math.PI*2/n;
+  const colors=['#fffaf2','#e03131','#900918','#f5d3cb','#c41724','#fffaf2','#ea3d3a','#8c0c17'];
+  ctx.save();ctx.translate(500,493);
+  for(let i=0;i<n;i++){
+    const start=angle-Math.PI/2+i*arc;
+    ctx.beginPath();
+    if(n>1)ctx.moveTo(0,0);
+    ctx.arc(0,0,420,start,start+arc);
+    ctx.closePath();
+    const face=ctx.createRadialGradient(0,0,90,0,0,420);
+    const tone=i%colors.length;
+    face.addColorStop(0,['#dbcabe','#ba0e1e','#650414','#d4a399','#930416','#dbcabe','#b90515','#650414'][tone]);
+    face.addColorStop(.48,colors[tone]);
+    face.addColorStop(1,['#fffdf9','#f34c42','#a51121','#ffe0d6','#db1e29','#fffdf9','#fc564d','#ac1924'][tone]);
+    ctx.fillStyle=face;ctx.fill();
+    ctx.strokeStyle='#fffbee';ctx.lineWidth=4;ctx.stroke();
+    if(n>1){
+      circle(ctx,404*Math.cos(start),404*Math.sin(start),11,'#55131b');
+      circle(ctx,404*Math.cos(start),404*Math.sin(start)-3,8,'#fff6e7');
+    }
+  }
+  prizes.forEach((prize,index)=>{
+    const a=angle-Math.PI/2+(index+.5)*arc;
+    ctx.save();ctx.translate(270*Math.cos(a),270*Math.sin(a));
+    const limit=n<=4?261:n===5?225:n===6?199:159;
+    const ink=[0,3,5].includes(index%colors.length)?'#870d19':'#fff9ed';
+    // Die-cut ticket stamp above each reward.
+    ctx.save();ctx.translate(0,-41);ctx.rotate(-.15);
+    const stampScale=n>5 ? .82 : 1;
+    ctx.scale(stampScale,stampScale);
+    ctx.beginPath();ctx.moveTo(-42,-24);ctx.lineTo(42,-24);ctx.lineTo(42,-9);
+    ctx.arc(42,0,9,-Math.PI/2,Math.PI/2,true);
+    ctx.lineTo(42,24);ctx.lineTo(-42,24);ctx.lineTo(-42,9);
+    ctx.arc(-42,0,9,Math.PI/2,-Math.PI/2,true);ctx.closePath();
+    ctx.fillStyle=ink;ctx.fill();
+    ctx.fillStyle=colors[index%colors.length];
+    for(let y=-21;y<=17;y+=11)ctx.fillRect(15,y,4,6);
+    ctx.beginPath();
+    for(let p=0;p<10;p++){
+      const t=p*Math.PI/5-Math.PI/2,r=p%2?8:17;
+      ctx.lineTo(-9+Math.cos(t)*r,Math.sin(t)*r);
+    }
+    ctx.fill();ctx.restore();
+    ctx.fillStyle=ink;ctx.textAlign='center';ctx.textBaseline='middle';
+    const label=ui.text(prizeText(prize,index));
+    const amount=label.match(/^RM (\d+\.\d\d)$/);
+    ctx.font='900 '+(n<5?63:51)+'px "Segoe UI", Arial, sans-serif';
+    if(amount){
+      const digits=amount[1],width=ctx.measureText(digits).width;
+      ctx.scale(Math.min(1,limit/(width+63)),1);
+      ctx.fillText(digits,31,31);
+      ctx.font='800 35px Arial, sans-serif';ctx.fillText('RM',-width/2-5,38);
+    }else ctx.fillText(label,0,31,limit);
+    ctx.restore();
   });
-  ctx.beginPath(); ctx.arc(center, center, 34, 0, Math.PI * 2); ctx.fillStyle = '#0b1020'; ctx.fill();
-  ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 4; ctx.stroke();
+  drawHub(ctx);
+  ctx.restore();
 }
 async function animate(index) {
   const start = angle; const target = wheelTarget(start, index, prizes.length);
@@ -308,17 +471,30 @@ $('switchPhoneBtn').addEventListener('click', () => {
   go('wheel'); openAuth();
 });
 $('spinBtn').addEventListener('click', async () => {
-  if (!ready || (!wheelReady && !flow.hasUnresolvedSpin()) || busy) return;
+  if (previewLocked || recoveredUserId || $('spinBtn').hidden || !ready || (!wheelReady && !flow.hasUnresolvedSpin()) || busy) return;
+  if (winningUserId) {
+    winningUserId = null;
+    ui.set('drawResult', '');
+  }
   busy = true; render(); showStatus('');
   try {
     const recovering = flow.hasUnresolvedSpin();
     const prize = await flow.spin(fingerprint, salesVisit.getCode(), pools[selectedPool]?.[0]?.preview);
     if (!prize) return;
     salesBanner();
-    const index = prizes.findIndex(p => p.id === prize.id);
-    if (!recovering && index >= 0) await animate(index);
-    ui.set('drawResult', message('Keputusan direkodkan: {0}.', prizeText(prize, index)));
-    if (recovering || index < 0) await reloadAfterReward();
+    const index = flow.state.pending ? guestPrizeIndex(prize) : prizes.findIndex(p => p.id === prize.id);
+    if (!recovering && index >= 0) {
+      await animate(index);
+      winningUserId = flow.state.user?.id ?? null;
+    }
+    const historical = recovering || index < 0;
+    if (historical) recoveredUserId = flow.state.user?.id ?? null;
+    ui.set('drawResult', message(recoveredUserId ? 'Keputusan putaran terakhir: {0}.' : 'Keputusan direkodkan: {0}.', prizeText(prize, index)));
+    if (historical) {
+      // Hide the previous pointer even while the preview request is in flight.
+      if (recoveredUserId) render();
+      await reloadAfterReward();
+    }
   } catch (error) {
     if (error.code === 'WHEEL_CHANGED') {
       try {

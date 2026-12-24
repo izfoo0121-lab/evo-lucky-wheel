@@ -123,7 +123,8 @@ async function loadSales() {
 async function loadDetails(salesman, nextOffset) {
   const generation = session; const sequence = ++detailRequest;
   selected = salesman; offset = nextOffset;
-  $('detailsPanel').hidden = false; $('detailsTitle').textContent = `${salesman.name} · 注册明细`;
+  $('detailsPanel').hidden = false;
+  $('detailsPanel').scrollIntoView({block:'start'}); $('detailsTitle').textContent = `${salesman.name} · 注册明细`;
   $('detailRows').replaceChildren(); $('emptyDetails').hidden = true;
   $('detailsSummary').textContent = '正在加载…'; $('previousBtn').disabled = true; $('nextBtn').disabled = true;
   const data = await request(`/${encodeURIComponent(salesman.id)}/acquisitions?limit=${limit}&offset=${nextOffset}`);
@@ -180,7 +181,8 @@ window.addEventListener('pagehide', logout);
 async function loadAccess(salesman) {
   if (accessSaving) { status('正在保存，请稍候。'); return; }
   const generation = session, sequence = ++accessSequence;
-  accessSelected = salesman; $('accessPanel').hidden = false; $('accessForm').hidden = true; $('salesPassword').value = '';
+  accessSelected = salesman; $('accessPanel').hidden = false;
+  $('accessPanel').scrollIntoView({block:'start'}); $('accessForm').hidden = true; $('salesPassword').value = '';
   $('accessTitle').textContent = `${salesman.name} · 登录与发券额度`; $('accessSummary').textContent = '正在加载…';
   const data = await request(`/${encodeURIComponent(salesman.id)}/access`);
   if (generation !== session || sequence !== accessSequence) return;

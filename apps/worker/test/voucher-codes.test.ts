@@ -29,6 +29,31 @@ async function setup(t:TestContext) {
   return {request,env,db,sqlite,member,other,owner,coupon,endpoint,active};
 }
 
+function assertCodeLifetime(sqlite:DatabaseSync,pair:{id:string;now:number;expiresAt:number},ttl:number) {
+  // Creation and expiry share an INSERT timestamp. The API reads "now" in a later statement.
+  const row=sqlite.prepare(`SELECT v.created_at,v.expires_at,c.expires_at AS coupon_expiry,unixepoch() AS checked_at
+    FROM voucher_codes v JOIN coupons c ON c.id=v.coupon_id WHERE v.id=?`).get(pair.id);
+  assert.ok(row);
+  const created=Number(row.created_at);
+  assert.equal(row.expires_at,Math.min(created+ttl,Number(row.coupon_expiry)));
+  assert.equal(pair.expiresAt,row.expires_at);
+  assert.ok(Number.isSafeInteger(pair.now) && created<=pair.now && pair.now<=Number(row.checked_at));
+  assert.ok(pair.now<pair.expiresAt);
+}
+
+test('a second boundary between issuing and reading a code reduces only the remaining time',async t=>{
+  const {sqlite,request,endpoint}=await setup(t);
+  let now=Number(sqlite.prepare('SELECT unixepoch() AS now').get()!.now);
+  sqlite.function('unixepoch',()=>now);
+  sqlite.function('advance_second',()=>++now);
+  sqlite.exec(`CREATE TEMP TRIGGER tick_after_issue AFTER INSERT ON voucher_codes
+    BEGIN SELECT advance_second(); END;`);
+  const {status,json}=await request(endpoint);
+  assert.equal(status,200);
+  assertCodeLifetime(sqlite,json,120);
+  assert.equal(json.expiresAt-json.now,119);
+});
+
 test('a new pair replaces both previous credentials and cancellation never spends a voucher',async t=>{
   const {request,env,sqlite,db,endpoint,active,other}=await setup(t);
   const before=await readPool(db,'WELCOME');
@@ -37,7 +62,7 @@ test('a new pair replaces both previous credentials and cancellation never spend
   assert.match(first.cache!,/no-store/);
   assert.match(first.json.pin,/^\d{6}$/);
   assert.match(first.json.qr,/^EVO1:[0-9a-f]{32}$/);
-  assert.equal(first.json.expiresAt-first.json.now,120);
+  assertCodeLifetime(sqlite,first.json,120);
   assert.equal(active()[0]!.pin_digest,await hmacSha256Hex(env.JWT_SECRET,'voucher-pin:'+first.json.pin));
   assert.equal(active()[0]!.qr_digest,await hmacSha256Hex(env.JWT_SECRET,'voucher-qr:'+first.json.qr));
   const second=(await request(endpoint)).json;
@@ -58,14 +83,14 @@ test('a new pair replaces both previous credentials and cancellation never spend
 });
 
 test('owner-only settings, stale edits, pause, resume and expiry invalidate codes',async t=>{
-  const {request,owner,member,endpoint,active,sqlite}=await setup(t);
+  const {request,owner,member,endpoint,active,sqlite,coupon}=await setup(t);
   const update=(body:object)=>request(settings,owner,'PUT',body);
   assert.equal((await request(settings,member,'GET')).status,403);
   assert.equal((await request(settings,member,'PUT',{})).status,403);
   for(const ttl of [29,301,60.5,'120']) assert.equal((await update({revision:1,ttl,enabled:true})).status,400);
   assert.equal((await update({revision:1,ttl:90,enabled:true})).status,200);
   const pair=(await request(endpoint)).json;
-  assert.equal(pair.expiresAt-pair.now,90);
+  assertCodeLifetime(sqlite,pair,90);
   assert.equal((await update({revision:1,ttl:100,enabled:true})).status,409);
   await update({revision:2,ttl:90,enabled:false});
   assert.equal(active().length,0);
@@ -74,7 +99,8 @@ test('owner-only settings, stale edits, pause, resume and expiry invalidate code
   assert.equal(active().length,0);
   sqlite.exec('UPDATE coupons SET expires_at=unixepoch()+20');
   const short=(await request(endpoint)).json;
-  assert.ok(short.expiresAt-short.now<=20);
+  assertCodeLifetime(sqlite,short,90);
+  assert.equal(short.expiresAt,sqlite.prepare('SELECT expires_at FROM coupons WHERE id=?').get(coupon)!.expires_at);
   sqlite.exec('UPDATE voucher_codes SET expires_at=unixepoch()');
   assert.equal(active().length,0);
 });

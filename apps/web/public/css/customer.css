@@ -1,47 +1,209 @@
-.shell { padding-bottom: 28px; }
-.member-code { display: inline-block; font-family: monospace; font-size: 24px; letter-spacing: 2px; user-select: all; }
-[hidden] { display: none !important; }
-h1 { font-size: 20px; margin: 0 0 10px; }
-.topbar, .wheel-heading { flex-wrap: wrap; }
-.topbar .btn { font-size: 13px; padding: 10px 12px; }
-.wheel-heading { justify-content: space-between; }
-.wheel-heading h1 { font-size: 18px; margin: 0; }
-.auth-heading { justify-content: space-between; }
-.auth-heading h2 { margin: 0; }
-.input { font-size: 16px; }
-#wheelCanvas { max-width: 100%; height: auto; aspect-ratio: 1; }
-label { font-size: 14px; }
-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-ol { padding-left: 22px; line-height: 1.9; }
-p { line-height: 1.65; overflow-wrap: anywhere; }
-#drawResult:empty, #authStatus:empty, #otpHint:empty { display: none; }
-#retryInitBtn { margin-bottom: 14px; }
-.success-panel { text-align: center; border-color: var(--emerald); }
-.success-panel .btn + .btn { margin-top: 12px; }
-.success-mark { font-size: 40px; color: #34d399; margin-bottom: 12px; }
-:focus-visible { outline: 3px solid var(--accent-2); outline-offset: 3px; }
-@media (max-width: 360px) { .shell { padding: 12px; } .card { padding: 12px; } }
-@media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
-.language-row { display: flex; justify-content: flex-end; margin: 8px 0 12px; }
-#language { color-scheme: dark; color: #f8fafc; background: #19233d; border: 1px solid #475569; border-radius: 12px; font: inherit; font-size: 16px; min-height: 44px; padding: 6px 12px; }
-#language:focus-visible { outline: 2px solid #fbbf24; outline-offset: 3px; }
+.shell {width:min(100%,1120px);max-width:none;padding:env(safe-area-inset-top) 28px calc(34px + env(safe-area-inset-bottom));margin:auto}
+.topbar {display:flex;align-items:center;gap:22px;min-height:84px;margin:0;border-bottom:1px solid var(--border)}
+.brand {margin-right:auto}
+.language-row {display:flex;align-items:center;gap:5px;position:relative}
+#language {border:0;font-family:inherit;font-size:14px;font-weight:600;background:transparent;color:inherit;cursor:pointer;min-height:44px}
+#authActionBtn {background:transparent;border:1px solid #b3c6bc;font-size:14px;min-height:42px}
+#voucherOpen {margin:14px 0 0 auto;display:flex;background:#133e33;color:white}
+#voucherOpen::after,#spinBtn::after,#claimVerifyBtn::after,.voucher>.btn-primary::after {content:'→';font:normal 23px/1 Arial}
+.shell[data-screen="success"] #authActionBtn,.shell[data-screen="auth"] #authActionBtn {display:none}
+#salesBanner,#pageStatus,#tgLogin,#retryInitBtn {max-width:620px;margin:13px auto 0;text-align:center;padding:10px 16px;font-size:14px}
+#salesBanner {background:transparent;border:0;color:var(--muted);padding:0 12px;font-size:13px}
+.joined #salesBanner {display:none}
+#pageStatus,#authStatus:not(:empty) {color:#83420a;background:#fff2d6;border:0;border-radius:10px}
+#tgLogin {color:var(--accent);width:auto;display:flex}
+#authStatus:not(:empty) {padding:10px 12px}
+h1,h2,p,ol {margin:0}
+h1 {line-height:1.18;letter-spacing:-.035em;font-size:28px;font-weight:760}
+p,li {overflow-wrap:anywhere}
+.card h2,.guide summary {font-size:18px;font-weight:700}
+main {display:flex;flex-direction:column}
+#wheelPanel {order:-1;width:100%;max-width:975px;margin:0 auto}
+.play {display:grid;grid-template-columns: minmax(0,1fr) minmax(0,1.24fr);column-gap:4%;align-content:center;align-items:center;grid-template-rows:1fr auto auto auto auto auto 1fr;padding:40px 0 30px}
+#wheelTitle {grid-row:2;font-size:clamp(40px,5.15vw,65px);line-height:1.04;letter-spacing:-.05em;font-weight:850;text-wrap:balance}
+:lang(zh) #wheelTitle {letter-spacing:-.02em;font-size:clamp(31px,4vw,49px)}
+.pitch {grid-row:3;font-size:18px;color:var(--muted);max-width:38ch;margin-top:18px}
+.wheel-stage {grid-area:1/2/8/3;display:grid;place-items:center;position:relative;width:100%;margin:0;padding:0;aspect-ratio:440/388;isolation:isolate}
+.confetti {position:absolute;width:100%;top:0;left:0;z-index:-1}
+#wheelCanvas {width:81%;height:auto;max-width:none;border-radius:50%;box-shadow:none;aspect-ratio:1;display:block;filter:drop-shadow(0 10px 8px #1638281c)}
+.pointer {width:10.8%;position:absolute;top:0;left:44.6%}
+.balance {grid-row:4;display:flex;gap:14px;align-items:center;justify-content:space-between;margin:36px 0 12px;color:white;font-size:15px;font-weight:600}
+#ticketBadge {display:flex;align-items:center;gap:5px;color:var(--text)}
+#ticketBadge svg {color:white}
+#ticketCount {font-size:18px}
+#spinBtn,#nextWheelBtn,#claimVerifyBtn {min-height:58px;font-size:18px;font-weight:700;gap:14px}
+#spinBtn,#nextWheelBtn {grid-row:5}
+#nextWheelBtn,#nextWheelBtn:not(:disabled):hover {background:white;color:#800915}
+#spinBtn:not(:disabled) {background:#fff;color:white}
+#spinBtn:not(:disabled):hover {background:#fdf1ec}
+#drawResult {grid-row:6;text-align:center;color:var(--accent);font-weight:650;font-size:17px;margin-top:12px}
+#pendingClaimCard {grid-row:5;margin:0;text-align:left;background:#fff;border:1px solid #ccdcd2;padding:18px}
+#pendingClaimCard p {margin-bottom:14px}
+.play.pending-claim #spinBtn,.play.pending-claim #drawResult,.play.pending-claim .pitch {display:none}
+.joined .pitch,.joined .guide {display:none}
+.guide {border-block:1px solid var(--border);padding:0;margin-top:12px}
+summary {cursor:pointer;list-style:none}
+summary::-webkit-details-marker {display:none}
+.guide summary,#memberPanel summary {display:flex;justify-content:space-between;align-items:center;min-height:62px}
+summary::after {content:'+';font-size:23px;font-weight:400}
+details[open]>summary::after {content:'−'}
+.guide p,.guide ol {max-width:70ch;padding-bottom:16px}
+.guide ol {padding-left:20px;line-height:1.8}
+#authPanel,#successPanel,#memberPanel,#voucherPanel {width:100%;max-width:500px;margin:24px auto 0;min-width:0}
+#successPanel {order:-1;text-align:center}
+#authPanel h2,.success-panel h1 {font-size:24px;margin:0}
+.auth-heading {display:flex;justify-content:space-between;align-items:center}
+#closeAuthBtn {border:none;color:var(--muted);padding-inline:8px}
+.card p {margin-top:10px}
+.card p:empty,#drawResult:empty,#voucherStatus:empty {display:none}
+#authFields {border:0;min-width:0;display:grid;gap:12px;padding:0;margin:20px 0 0}
+#authFields>* {margin:0;min-width:0}
+label {font-size:14px;font-weight:600}
+#otpCodeInput {font-size:23px;font-weight:700;letter-spacing:.36em;text-align:center}
+#sendOtpBtn:not(:disabled) {border-color:var(--accent);color:var(--accent)}
+#turnstileWidget:empty {display:none}
+.success-mark {display:grid;place-items:center;margin:0 auto 16px;width:52px;height:52px;border-radius:50%;background:#def6e7;color:#076b48;font-size:29px}
+.success-panel .btn,#memberPanel .btn {margin-top:12px}
+#claimOutcome {font-weight:700;font-size:18px}
+#memberPanel {padding:0 20px 20px;overflow:hidden}
+.membership {margin:0 -20px 18px;padding:22px 20px;background:#8c101d;color:white;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.membership h2,.membership p {font-size:14px;font-weight:500;margin:0;color:#ffeae8}
+.member-code,#memberTickets {display:block;color:white;font-size:26px;letter-spacing:.05em;font-weight:750;overflow-wrap:anywhere}
+.member-code {user-select:all}
+#memberPanel summary {font-size:14px;min-height:42px;color:var(--accent);font-weight:650}
+#memberPanel details p {margin-top:0}
+#voucherPanel {max-width:900px}
+#voucherPanel>.card {background:transparent;border:0;padding:0;margin-bottom:24px}
+.voucher-actions {display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.voucher-actions button {flex:1;font-size:14px;padding:10px}
+#voucherList {display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));align-items:start}
+#voucherStatus {padding:12px 0 0;font-weight:600}
+.voucher {background:#fff;border:1px solid var(--border);border-radius:18px;padding:22px;min-width:0;overflow:hidden}
+.voucher strong {float:right;font-size:13px;font-weight:650;border-radius:20px;background:#eef0ed;color:#53645f;padding:4px 12px}
+.ISSUED strong {background:#def6e7;color:#08603e}
+.UPCOMING strong {background:#fff0d6;color:#845012}
+.voucher small,.voucher p {font-size:14px;line-height:1.6;color:var(--muted);margin:4px 0}
+.voucher h2 {clear:both;overflow-wrap:anywhere;font-size:34px;letter-spacing:-.035em;line-height:1.15;padding:9px 0 18px;margin:0 0 16px;border-bottom:2px dashed #dce5df;position:relative}
+.voucher h2::before,.voucher h2::after {content:'';position:absolute;bottom:-11px;border-radius:50%;width:20px;height:20px;border:1px solid var(--border);background:var(--bg)}
+.voucher h2::before {left:-34px}.voucher h2::after {right:-34px}
+.voucher .btn,#voucherMore {margin-top:16px}
+.voucher-code {padding:14px;background:#f1f6f3;border-radius:14px;text-align:center;margin:16px 0 8px}
+.voucher-code svg {display:block;width:min(100%,222px);height:auto;margin:14px auto}
+.voucher-code output {display:block;font-size:32px;letter-spacing:.11em;font-weight:750}
+.voucher-code .btn:last-child {margin-top:8px}
+@media(max-width:800px){
+ .shell {max-width:560px;padding-inline:18px}
+ .topbar {gap:12px;min-height:70px}
+ .club-logo {width:108px}
+ #authActionBtn {padding:8px 12px;font-size:13px}
+ .language-row {width:60px;height:44px;justify-content:center;gap:6px}
+ #language {position:absolute;inset:0;width:100%;opacity:0}
+ .language-row:focus-within {outline:2px solid var(--accent)}
+ .language-row::after {content:'BM';font-size:13px;font-weight:700}
+ :lang(zh) .language-row::after {content:'中文'}
+ :lang(en) .language-row::after {content:'EN'}
+ .play {display:flex;flex-direction:column;gap:0;padding:28px 0 10px}
+ #wheelTitle,:lang(zh) #wheelTitle {font-size:clamp(28px,8.1vw,36px);letter-spacing:-.04em}
+ .pitch {font-size:15px;margin-top:10px;text-align:center;text-wrap:balance}
 
-#voucherOpen { margin-right:auto; color:#ffcd61; border-color:#91702b }
-#voucherPanel h1 { margin:0 0 16px; font-size:24px }
-.voucher-actions { display:flex; gap:8px; flex-wrap:wrap }
-.voucher-actions button { flex:1; font-size:14px }
-.voucher { background:linear-gradient(110deg,#1b2944,#132034); border:1px solid #415377;
-  border-left:5px solid #ffbd35; border-radius:18px; margin-bottom:14px; padding:18px }
-.voucher strong { float:right; background:#113e3b; color:#6ee7bf; font-size:13px; border-radius:16px; padding:5px 12px }
-.voucher:not(.ISSUED) strong { background:#35415c; color:#e0e7ff }
-.voucher:not(.ISSUED) { border-left-color:#7e92bb }
-.voucher h2 { overflow-wrap:anywhere; clear:both; padding:8px 0 12px; margin:0 0 12px; font-size:32px; color:#ffcd61; border-bottom:1px dashed #53617b }
-.voucher p,.voucher small { color:#cad5eb; margin:2px 0; font-size:14px }
-#voucherMore[hidden] { display:none }
+ .balance {margin:5px 0 12px;font-size:14px;width:100%}
+ #pendingClaimCard {width:100%}
+ .guide summary {min-height:56px;font-size:16px}
+ .guide {margin-top:15px}
+ .card,.voucher {padding:18px}
+ #voucherPanel {margin-top:20px}
+}
+@media(max-width:370px){
+ .shell {padding-inline:12px}
+ .topbar {gap:6px}
+ .club-logo {width:92px}
+ #authActionBtn {padding-inline:8px;font-size:12px}
+ #authPanel {padding:12px}
+ .balance {font-size:13px;gap:6px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .success-mark,#pendingClaimCard:not(.hidden),.voucher-code {animation:arrive .19s ease-out}
+ @keyframes arrive {from{opacity:0;transform:translateY(5px)}}
+}
+body {background:#f8f6f5;overflow-x:clip}
+.shell .topbar {border-bottom:0;margin:0 calc(50% - 50vw);padding:0 max(18px,calc(50vw - min(532px,50vw - 28px)));color:white;background:#59060c}
+.shell[data-screen="wheel"] .topbar {background:none;border-bottom:1px solid #ffffff32}
+.club-logo {width:158px;height:76px}
+.brand {position:relative;min-width:0}
+#authActionBtn {color:#fff;border-color:#ffffff66}
+#authActionBtn:not(:disabled):hover {background:#ffffff20}
+#authActionBtn:disabled {color:#ffe6e4}
+#language option {color:#32181b;background:white}
+body.wheel-screen {background-color:#65050b;background-image:radial-gradient(ellipse at 72% 49%,#e12b28 0%,#ad1018 36%,#780710 66%,#400509 100%);background-attachment:fixed}
+.shell[data-screen="wheel"]::before {content:'';position:fixed;inset:0;background:radial-gradient(circle,#ff9792 0 1.5px,transparent 1.9px) 0 0 / 18px 18px,radial-gradient(circle,#ff9792 0 1.5px,transparent 1.9px) 9px 9px / 18px 18px;opacity:.23;mask-image:linear-gradient(110deg,black,transparent 32% 61%,black);pointer-events:none;z-index:-1}
+#wheelPanel {color:#fff}
+#salesBanner {color:#694f50}
+[data-screen="wheel"] #salesBanner,.pitch,.guide .muted {color:#ffe4de}
+#salesBanner,#pageStatus,#tgLogin {line-height:1.5}
+#tgLogin {font-size:14px;color:#7f111b}
+#spinBtn:not(:disabled),#spinBtn:not(:disabled):hover {background:#fff;color:#800915}
+#spinBtn:not(:disabled):active {transform:scale(.98)}
+#spinBtn:disabled {background:#5d070e;color:#ffdcda}
+#ticketBadge,#ticketBadge svg,#drawResult,.balance {color:#fff}
+.guide {border-color:#ffffff45}
+#pendingClaimCard {color:var(--text)}
+#pendingClaimCard h2 {margin:0}
+#pendingClaimCard .btn {min-height:48px}
+#wheelCanvas {filter:drop-shadow(0 14px 9px #26030450)}
+#memberPanel {color:var(--text)}
+.membership {background:#8c101d}
+.membership p,.membership h2 {color:#ffeae8}
+#voucherOpen {background:#86111b}
+[data-screen="wheel"] #voucherOpen {background:transparent;border-color:#ffffff70}
+.voucher-code {background:#f6f4f3}
+#voucherPanel:focus,#successPanel:focus,#authPanel:focus {outline:none}
+#pageStatus {color:#70270e}
+#authPanel,#successPanel,#memberPanel,#voucherPanel {scroll-margin-top:20px}
+@media(max-width:800px){
+ .shell .topbar {padding-inline:max(16px,calc(50vw - 262px));min-height:77px}
+ .club-logo {width:128px;height:68px}
+ .play {padding-top:22px}
+ .pitch {font-size:15px;max-width:100%;margin-top:8px}
+ .balance {margin:7px 0 13px}
+ .wheel-stage {margin:15px 0 8px;width:min(calc(100% + 22px),460px,53vh);width:min(calc(100% + 22px),460px,53svh)}
+ body.wheel-screen {background-image:radial-gradient(ellipse at 58% 52%,#e63931,#a00c16 50%,#540709 100%)}
+}
+@media(max-width:370px){
+ .shell .topbar {padding-inline:12px}
+ .club-logo {width:101px;height:56px}
+ .shell .topbar {min-height:65px}
+}
 
-.voucher .btn { margin-top:14px; min-height:46px }
-.voucher-code { margin:16px 0 8px; padding:16px; border-radius:16px; text-align:center; background:#0d162c }
-.voucher-code svg { display:block; width:min(100%,222px); height:auto; margin:14px auto; border-radius:10px }
-.voucher-code output { display:block; font:bold clamp(24px,8vw,36px)/1.3 monospace; letter-spacing:.08em; color:#ffcd61 }
-.voucher-code p { font-variant-numeric:tabular-nums }
-.voucher-code .btn:last-child { margin-top:6px }
+.shell[data-screen="wheel"] :focus-visible,.shell .topbar :focus-visible {outline-color:#ffe0a7}
+.shell[data-screen="wheel"] .language-row:focus-within {outline-color:#ffe0a7}
+#authPanel h1 {font-size:23px}
+#authPanel .input:focus-visible {outline:0}
+#authPanel :is(#authStatus,#otpHint,#turnstileStatus):empty {display:none}
+#salesBanner:empty {display:none}
+#drawResult:not(:empty) {padding:12px;border:1px solid #ffffff70;border-radius:12px}
+.play.empty-wheel .wheel-stage {display:none}
+.play.empty-wheel {grid-template-columns:1fr;max-width:500px;margin:auto}
+.play.empty-wheel .pitch {display:none}
+#voucherList:has(.voucher-code) {grid-template-columns:1fr;max-width:490px;margin-inline:auto}
+.voucher:has(.voucher-code) h2 {font-size:26px;padding-bottom:10px;margin-bottom:10px}
+@media(min-width:801px) {
+ .shell[data-screen="success"] main {display:grid;grid-template-columns:1fr 1fr;gap:20px;max-width:940px;margin:auto;align-items:stretch}
+ .shell[data-screen="success"] #memberPanel {order:-2;display:flex;flex-direction:column}
+ .shell[data-screen="success"] #refreshAccountBtn {margin-top:auto}
+ .shell[data-screen="success"] #successPanel {margin-inline:0}
+}
+@media(max-width:360px) {
+ #authActionBtn {padding-inline:6px}
+ .topbar .language-row {width:52px}
+ .membership {gap:8px;font-size:13px}
+ .membership>div {min-width:0}
+ .membership :is(p,h2) {font-size:12px}
+}
+
+/* A recovered prize is a receipt, not a slice of the next wheel. */
+.guest-receipt .wheel-stage,.guest-receipt #poolName,
+.recovered-result .wheel-stage,.recovered-result #poolName {display:none}
+.guest-receipt .play,.recovered-result .play {grid-template-columns:1fr;max-width:500px;margin:auto}
+.recovered-result #drawResult {grid-row:3;order:-1;margin:18px 0;padding:24px 14px;background:#fff;color:#800915;font-size:22px}
+.guest-receipt .balance,.recovered-result .balance {justify-content:center;margin-top:10px}
+@media(max-width:800px){.recovered-result #wheelTitle {order:-2}}

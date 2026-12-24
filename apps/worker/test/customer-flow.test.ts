@@ -388,7 +388,7 @@ test('replaying a retired reward keeps only current slices for the next draw', a
   const result: string[] = [];
   const context:any = {
     $:()=>({addEventListener:(_:string,fn:Function)=>{context.click=fn;}}),
-    ready:true,wheelReady:true,busy:false,selectedPool:'purchase',angle:0,
+    ready:true,wheelReady:true,busy:false,winningUserId:null,recoveredUserId:null,previewLocked:false,selectedPool:'purchase',angle:0,
     pools:{purchase:[current]},prizes:[current], fingerprint:'test',salesVisit:{getCode:()=>''},
     flow:{state:{user:{purchaseTickets:2}},hasUnresolvedSpin:()=>replay,spin:async()=>{
       if (replay) { replay=false; return retired; }

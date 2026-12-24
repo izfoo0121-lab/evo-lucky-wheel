@@ -1,17 +1,17 @@
-.admin-shell{max-width:1120px;margin:0 auto;padding:32px 20px 64px}.admin-header{display:flex;align-items:center;justify-content:space-between;gap:20px}.admin-header h1{font-size:28px;margin:12px 0}.admin-header a{white-space:nowrap}.admin-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0}.admin-toolbar .stat-box{min-width:150px}.create-grid{display:grid;grid-template-columns:1fr 1fr auto;gap:18px;align-items:start}.create-grid label{display:block;margin-bottom:8px}.create-grid button{margin-top:27px}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:15px 10px;border-bottom:1px solid var(--border);vertical-align:middle}th{color:var(--muted);font-size:13px;white-space:nowrap}td .muted{display:block;margin-top:4px}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{font-size:13px;padding:8px 12px}#status{min-height:24px;overflow-wrap:anywhere}#status.error{color:#fda4af}#loginPanel{max-width:460px;margin:32px auto}input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid #fbbf24;outline-offset:3px}button:disabled{opacity:.5;cursor:wait}[hidden]{display:none!important}@media(max-width:640px){.admin-shell{padding:20px 12px}.admin-header{align-items:flex-start}.admin-header h1{font-size:23px}.create-grid{grid-template-columns:1fr}.create-grid button{margin-top:0}.admin-toolbar .stat-box{flex:1;min-width:120px}th,td{padding:12px 6px}.actions{min-width:120px}}
+.admin-shell{max-width:1120px;margin:0 auto;padding:32px 20px 64px}.admin-header{display:flex;align-items:center;justify-content:space-between;gap:20px}.admin-header h1{font-size:28px;margin:12px 0}.admin-header a{white-space:nowrap}.admin-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0}.admin-toolbar .stat-box{min-width:150px}.create-grid{display:grid;grid-template-columns:1fr 1fr auto;gap:18px;align-items:start}.create-grid label{display:block;margin-bottom:8px}.create-grid button{margin-top:27px}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:15px 10px;border-bottom:1px solid var(--border);vertical-align:middle}th{color:var(--muted);font-size:13px;white-space:nowrap}td .muted{display:block;margin-top:4px}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{font-size:13px;padding:8px 12px}#status{min-height:24px;overflow-wrap:anywhere}#status.error{color:#ae2020}#loginPanel{max-width:460px;margin:32px auto}input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid #8d131f;outline-offset:3px}button:disabled{opacity:.5;cursor:wait}[hidden]{display:none!important}@media(max-width:640px){.admin-shell{padding:20px 12px}.admin-header{align-items:flex-start}.admin-header h1{font-size:23px}.create-grid{grid-template-columns:1fr}.create-grid button{margin-top:0}.admin-toolbar .stat-box{flex:1;min-width:120px}th,td{padding:12px 6px}.actions{min-width:120px}}
 
 .user-id{font-family:ui-monospace,monospace;font-size:12px;overflow-wrap:anywhere;max-width:240px}
 
 #grantFilter{width:auto;max-width:280px}#allGrantRows td{overflow-wrap:anywhere}#accessPanel small{display:block;margin-top:8px}
 
 #poolPanel summary { cursor:pointer;font-weight:700;font-size:19px }
-#poolPanel summary small { color:#fbbf24;margin-left:.5rem }
+#poolPanel summary small { color:#8d131f;margin-left:.5rem }
 #poolChoice { width:auto }
 #poolEditor { padding:0;border:0;margin:0;min-width:0 }
 .pool-limit,.pool-row { display:grid;gap:12px;align-items:center;grid-template-columns:repeat(2,minmax(0,1fr)) auto }
-.pool-row { padding:14px 0;border-top:1px solid #35425b;grid-template-columns:repeat(4,minmax(0,1fr)) auto auto }
-.pool-row small { grid-column:1/-1;color:#acbed6 }
-#poolEstimate { color:#fbbf24;font-weight:700 }
+.pool-row { padding:14px 0;border-top:1px solid #ded6d6;grid-template-columns:repeat(4,minmax(0,1fr)) auto auto }
+.pool-row small { grid-column:1/-1;color:#685558 }
+#poolEstimate { color:#8d131f;font-weight:700 }
 #poolEditor label { font-size:14px }
 #poolEditor .input { margin-top:6px;min-width:0 }
 @media(max-width:720px){.pool-row,.pool-limit{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -22,7 +22,7 @@
 #poolPanel .pool-row { grid-template-columns:repeat(auto-fit,minmax(min(100%,116px),1fr)) }
 #poolPanel .pool-row .btn { padding:10px }
 #poolPanel .pool-row input:read-only[type=number] { opacity:.7 }
-#controlLabel { font-weight:700;color:#fbbf24 }
+#controlLabel { font-weight:700;color:#8d131f }
 
 #usesRows td { min-width:112px; overflow-wrap:anywhere }
 #usesRows button { display:block; margin-top:6px; font-size:13px }
@@ -32,5 +32,129 @@
 .redeem label { display:block; margin:12px 0 }
 .redeem .btn { min-height:44px; margin:6px 0 }
 #useStatus, #useDetails { white-space:pre-wrap; overflow-wrap:anywhere }
-#useDetails, #useNet { color:#86efac }
-#useClock { color:#ffcd61 }
+#useDetails, #useNet { color:#0c714d }
+#useClock { color:#8b4608 }
+/* Staff workspace */
+.admin-shell {max-width:1160px;padding:0 26px 56px}
+.admin-shell>.admin-header {border-bottom:1px solid var(--border);padding:20px 0;gap:14px}
+.admin-shell>.admin-header .club-logo {width:128px;flex:none}
+.admin-shell>.admin-header>div {margin-right:auto;padding-left:20px;border-left:1px solid #c4d1ca}
+.admin-shell>.admin-header h1 {font-size:23px;letter-spacing:-.03em;margin:0;line-height:1.35}
+.admin-shell>.admin-header p {margin:3px 0 0;font-size:13px}
+.admin-shell>.admin-header a {font-weight:600;text-decoration:none}
+.admin-shell>.admin-header a:before {content:'← ';font:20px Arial}
+#status {min-height:0;font-size:14px;color:var(--accent);font-weight:600}
+#status:empty {margin:0}
+#status.error {color:var(--rose)}
+.admin-shell .card {margin-bottom:18px;border-radius:14px;padding:24px;scroll-margin-top:78px}
+.admin-shell .card h2 {font-size:20px;margin:0 0 14px;letter-spacing:-.02em}
+#loginPanel {padding:32px;max-width:448px;margin:clamp(40px,11vh,110px) auto}
+#loginPanel h2 {font-size:26px;margin-bottom:24px}
+#loginPanel p {margin:2px 0}
+#loginPanel .btn {margin-top:12px;font-size:16px;min-height:50px}
+.admin-shell label,legend {font-weight:600;font-size:14px}
+.admin-shell legend {font-size:16px;padding:0 8px}
+.admin-shell :is(.input,.btn) {min-height:44px}
+.admin-shell .input:disabled {background:#f2f4f2;color:#52635e}
+.admin-shell :is(.input:focus-visible,.btn:focus-visible,a:focus-visible) {outline:3px solid #b04450}
+.admin-shell p {line-height:1.65}
+.admin-shell p:empty {display:none}
+.admin-shell .btn {flex-shrink:0}
+.admin-shell .admin-toolbar {gap:12px;margin:16px 0}
+.admin-toolbar:last-child {margin-bottom:0}
+.workspace-nav {display:flex;position:sticky;top:0;z-index:9;background:var(--bg);padding:12px 0;gap:4px;margin-bottom:6px}
+.workspace-nav a {flex:0 0 auto;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border-radius:30px;color:#523e41;font-size:15px;font-weight:650}
+.workspace-nav a:is(:hover,:focus-visible,[aria-current]) {background:#eadfde;color:#70121b}
+#overview {padding:0 0 10px;margin-top:0}
+#overview .stat-box {display:flex;flex-direction:column-reverse;align-items:start;background:none;padding:4px 24px 4px 0;border-radius:0}
+#overview .stat-box+.stat-box {padding-left:26px;border-left:1px solid var(--border);margin-right:auto}
+#overview .stat-val {font-size:30px;line-height:1.28;font-weight:700}
+#overview .stat-label {font-size:14px;margin:0}
+.table-wrap {scrollbar-color:#cabaaf transparent}
+.admin-shell th {font-weight:600;background:transparent}
+.admin-shell td {font-size:14px;overflow-wrap:anywhere}
+.admin-shell tbody tr:last-child td {border-bottom:0}
+.admin-shell tbody tr:hover {background:#faf6f5}
+.admin-shell td button,#usesRows button {font-size:13px;min-height:36px;padding:7px 12px}
+.admin-shell :is(.actions,.admin-toolbar) {align-items:center}
+.admin-shell #usesRows td:nth-child(2) {max-width:255px}
+.admin-shell #usesRows td:nth-child(4),#salesRows td:nth-child(3) {text-align:right}
+.admin-shell table:has(#usesRows) th:nth-child(4),.admin-shell table:has(#salesRows) th:nth-child(3) {text-align:right}
+#usesSearch {align-items:end}
+.admin-shell #usesSearch label {min-width:145px}
+#usesSearch .input {margin-top:6px}
+#clubControl,#voucherSettings {padding:18px}
+#poolPanel summary small,#poolEstimate,#controlLabel,#useDetails,#useNet,.salesman-shell #receipt {color:#811321}
+#poolPanel summary small {font-size:14px;font-weight:500}
+#poolPanel .pool-row {border-color:#e6dcdc;align-items:end;padding:20px 0}
+#poolPanel .pool-row small {color:var(--muted)}
+#poolPanel .pool-row label {line-height:1.6}
+#poolPanel summary {min-height:40px;line-height:40px}
+#poolPanel:not([open]) {padding-block:12px}
+#poolPanel[open] summary {border-bottom:1px solid var(--border);padding-bottom:14px}
+#useClock {color:#91470c}
+#useDetails {display:block;font-size:18px}
+#useStatus:not(:empty),.salesman-shell #receipt:not(:empty),#usesTotal {padding:12px 14px;background:#f8f4f3;border-radius:9px;font-size:14px}
+#scanPreview {display:block;margin:10px auto}
+#useSubmit,#scanVoucher,#unlockBtn,#lockBtn {width:100%}
+.salesman-shell #quota {background:none;border:0;padding:0;font-size:15px}
+.salesman-shell #identity {margin-right:auto}
+.salesman-shell fieldset>label.confirm-label {display:flex;font-weight:400}
+@media(min-width:900px) {
+ .salesman-shell #dashboard {display:grid;grid-template-columns:1fr 1fr;column-gap:18px;align-items:start}
+ .salesman-shell #dashboard>* {grid-column:1/-1;min-width:0}
+ .salesman-shell #dashboard>#redeemPanel {grid-column:1;grid-row:4;align-self:stretch}
+ .salesman-shell #dashboard>#grantPanel {grid-column:2}
+ .salesman-shell #useFields {display:grid;grid-template-columns:1fr 1.4fr;column-gap:10px}
+ .salesman-shell #useFields>*:not(:nth-child(2),:nth-child(3)) {grid-column:1/-1}
+}
+@media(max-width:720px) {
+ .admin-shell {padding-inline:16px}
+ .admin-shell>.admin-header {padding:18px 0;gap:10px;flex-wrap:wrap}
+ .admin-shell>.admin-header .club-logo {width:88px}
+ .admin-shell>.admin-header>div {padding-left:10px}
+ .admin-shell>.admin-header h1 {font-size:17px}
+ .admin-shell>.admin-header p {display:none}
+ .admin-shell>.admin-header a {font-size:13px}
+ .admin-shell>.admin-header a:before {content:''}
+ .admin-shell .card,#loginPanel {padding:16px}
+ #loginPanel {padding-block:24px}
+ .admin-shell .card h2 {font-size:19px}
+ .workspace-nav {justify-content:space-between;gap:0;padding:7px 0;overflow-x:auto}
+ .workspace-nav a {padding:0 8px;font-size:14px}
+ .admin-shell .admin-toolbar {gap:8px}
+ #overview {display:grid;grid-template-columns:1fr 1fr;gap:14px 12px}
+ #overview .stat-box {min-width:0;padding:0}
+ #overview .stat-box+.stat-box {padding-left:18px}
+ #overview .stat-val {font-size:26px}
+ #overview .btn {min-width:0;padding-inline:8px;white-space:nowrap}
+ #poolPanel summary small {font-size:12px}
+ #clubControl,#voucherSettings {padding:10px}
+ #poolPanel .pool-row {grid-template-columns:1fr 1fr}
+ #usesSearch .btn {width:100%}
+ .admin-shell #identity {width:100%}
+ .admin-shell #dashboard .admin-toolbar>.btn {flex-shrink:1}
+ .admin-shell td button,#usesRows button {min-height:42px}
+ .admin-shell table {display:block}
+ .admin-shell table thead {position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+ .admin-shell tbody {display:block}
+ .admin-shell tbody tr {display:block;border-top:1px solid var(--border);padding:14px 0}
+ .admin-shell #dashboard tbody td {display:block;max-width:none;min-width:0;text-align:left;border:none;padding:4px 0;overflow-wrap:anywhere}
+ .admin-shell tbody td:before {content:attr(data-label);display:block;color:var(--muted);font-size:12px;margin-bottom:2px}
+ #usesRows button {display:inline-flex;margin-right:8px}
+ .salesman-shell #saleReference {flex-basis:100%}
+}
+.admin-shell>.admin-header {background:#670910;color:#fff;margin-inline:calc(50% - 50vw);padding:10px max(20px,calc(50vw - min(554px,50vw - 26px)))}
+.admin-shell>.admin-header .club-logo {width:145px;height:70px}
+.admin-shell>.admin-header>div {border-color:#ffffff4d}
+.admin-shell>.admin-header :is(p,a) {color:#fbe4df}
+#loginPanel {border-top:4px solid #a71320}
+#loginPanel :is(.btn,label) {font-weight:600}
+@media(max-width:720px){
+ .admin-shell>.admin-header {padding-inline:16px}
+ .admin-shell>.admin-header .club-logo {width:98px;height:52px}
+ .admin-shell>.admin-header h1 {font-size:16px}
+}
+@media(min-width:900px){
+ .salesman-shell>.admin-header {padding-inline:calc(50vw - min(434px,50vw - 26px))}
+}

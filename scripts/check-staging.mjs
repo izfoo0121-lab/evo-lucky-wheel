@@ -52,12 +52,13 @@ try {
   for (const dir of ['src', 'migrations']) cpSync(join(root, 'apps/worker', dir), join(api, dir), { recursive: true });
   cpSync(join(root, 'apps/web/functions'), join(site, 'functions'), { recursive: true });
   const assets = [
-    'index.html', 'admin.html', 'salesman.html', 'css/app.css', 'css/customer.css', 'css/admin.css',
-    'css/salesman.css', 'js/admin.js', 'js/admin-pools.js', 'js/vouchers.js', 'js/qr.js', 'js/api.js', 'js/app.js', 'js/customer-flow.js', 'js/customer-i18n.js',
+    'index.html', 'luffman-evo.jpg', 'admin.html', 'salesman.html', 'css/app.css', 'css/club.css', 'css/customer.css', 'css/admin.css',
+    'css/salesman.css', 'js/admin.js', 'js/staff.js', 'js/admin-pools.js', 'js/vouchers.js', 'js/qr.js', 'js/api.js', 'js/app.js', 'js/customer-flow.js', 'js/customer-i18n.js',
     'js/sales-attribution.js', 'js/salesman-flow.js', 'js/salesman.js', 'js/redemptions.js', 'js/turnstile.js',
   ];
   for (const file of assets) {
     cpSync(join(root, 'apps/web/public', file), join(site, 'public', file));
+    if (file.endsWith('.jpg')) continue;
     const source = readFileSync(join(site, 'public', file), 'utf8');
     for (const [, path, imported] of source.matchAll(/(?:src|href)="\/((?:css|js)\/[^"]+)"|from '\.\/([^']+)'/g)) {
       if (imported) assert.ok(assets.includes('js/' + imported), 'Missing script ' + imported);
