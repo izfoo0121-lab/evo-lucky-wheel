@@ -53,7 +53,7 @@ try {
   cpSync(join(root, 'apps/web/functions'), join(site, 'functions'), { recursive: true });
   const assets = [
     'index.html', 'admin.html', 'salesman.html', 'css/app.css', 'css/customer.css', 'css/admin.css',
-    'css/salesman.css', 'js/admin.js', 'js/api.js', 'js/app.js', 'js/customer-flow.js',
+    'css/salesman.css', 'js/admin.js', 'js/api.js', 'js/app.js', 'js/customer-flow.js', 'js/customer-i18n.js',
     'js/sales-attribution.js', 'js/salesman-flow.js', 'js/salesman.js', 'js/turnstile.js',
   ];
   for (const file of assets) {

@@ -22,3 +22,6 @@ p { line-height: 1.65; overflow-wrap: anywhere; }
 :focus-visible { outline: 3px solid var(--accent-2); outline-offset: 3px; }
 @media (max-width: 360px) { .shell { padding: 12px; } .card { padding: 12px; } }
 @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
+.language-row { display: flex; justify-content: flex-end; margin: 8px 0 12px; }
+#language { color-scheme: dark; color: #f8fafc; background: #19233d; border: 1px solid #475569; border-radius: 12px; font: inherit; font-size: 16px; min-height: 44px; padding: 6px 12px; }
+#language:focus-visible { outline: 2px solid #fbbf24; outline-offset: 3px; }

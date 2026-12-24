@@ -1,3 +1,28 @@
+class SalesmanInputError extends Error {}
+
+const messages = {
+  INVALID_CREDENTIALS: '销售员编号或密码错误。',
+  INVALID_SALES_CODE: '请检查销售员编号。',
+  SALESMAN_NOT_FOUND: '找不到销售员账号，请联系管理员。',
+  INVALID_MEMBER_CODE: '会员编号格式不正确，请重新查询顾客。',
+  CUSTOMER_NOT_FOUND: '找不到已验证手机号的会员，请核对会员编号。',
+  INVALID_SALE_REFERENCE: '单据编号须为 3 至 80 个字符，以英文字母或数字开头。可使用空格、下划线、英文句点、斜杠和连字符。',
+  INVALID_PURCHASE_QUANTITY: '购买数量须为 1 至 1,000,000 之间的整数。',
+  SALE_REFERENCE_EXISTS: '该单据已发放过抽奖机会，请核对发放记录。',
+  QUOTA_EXCEEDED: '发放额度不足，请刷新额度或联系管理员。',
+  RATE_LIMITED: '操作过于频繁，请稍后再试。',
+  IDEMPOTENCY_CONFLICT: '本次提交的信息与原记录不一致，请联系管理员核对。',
+  INVALID_IDEMPOTENCY_KEY: '请求标识无效，请先核对发放记录。',
+  INVALID_BODY: '提交的资料格式不正确，请检查后重试。',
+};
+
+export function salesmanErrorText(error) {
+  if (error instanceof SalesmanInputError) return error.message;
+  if (Object.hasOwn(messages, error.code)) return messages[error.code];
+  if (error instanceof TypeError) return '网络连接失败，请检查网络后重试。';
+  return '请求失败，请稍后重试。';
+}
+
 // Session credentials and in-flight purchase identity deliberately live only in memory.
 export function createSalesmanFlow({ api, key = () => crypto.randomUUID() }) {
   const state = { token: '', salesman: null, customer: null, pending: null, receipt: null, busy: false };
@@ -18,26 +43,26 @@ export function createSalesmanFlow({ api, key = () => crypto.randomUUID() }) {
   }
   function clearCustomer() { lookupSequence++; state.customer = null; }
   function newPurchase() {
-    if (state.pending || state.busy) throw Error('The previous result is unconfirmed. Retry with the original reference or ask your manager to check.');
+    if (state.pending || state.busy) throw new SalesmanInputError('上一单的发放结果尚未确认，请用原单据编号重试或联系管理员。');
     clearCustomer(); state.receipt = null;
   }
   async function grant(payload) {
-    if (state.busy) throw Error('Processing. Please wait.');
-    if (state.receipt && !state.pending) throw Error('A spin has already been issued. Start the next purchase first.');
+    if (state.busy) throw new SalesmanInputError('正在处理，请稍候。');
+    if (state.receipt && !state.pending) throw new SalesmanInputError('本单已发放抽奖机会，请先点击“处理下一单”。');
     const generation = epoch;
     const retryingUnknownOutcome = Boolean(state.pending);
     if (!state.pending) {
       const memberCode = typeof payload.memberCode === 'string' ? payload.memberCode.trim().toUpperCase() : '';
       const saleReference = typeof payload.saleReference === 'string' ? payload.saleReference.trim().toUpperCase() : '';
-      if (!/^[A-Z0-9_-]{3,64}$/.test(memberCode)) throw Error('Invalid member code. Find the customer again.');
-      if (!/^[A-Z0-9][A-Z0-9 _./-]{2,79}$/.test(saleReference)) throw Error('Enter 3–80 characters starting with a letter or digit. Spaces, underscores, dots, slashes and hyphens are allowed.');
-      if (!Number.isSafeInteger(payload.purchaseQuantity) || payload.purchaseQuantity < 1 || payload.purchaseQuantity > 1000000) throw Error('Enter a whole number from 1 to 1,000,000.');
+      if (!/^[A-Z0-9_-]{3,64}$/.test(memberCode)) throw new SalesmanInputError(messages.INVALID_MEMBER_CODE);
+      if (!/^[A-Z0-9][A-Z0-9 _./-]{2,79}$/.test(saleReference)) throw new SalesmanInputError(messages.INVALID_SALE_REFERENCE);
+      if (!Number.isSafeInteger(payload.purchaseQuantity) || payload.purchaseQuantity < 1 || payload.purchaseQuantity > 1000000) throw new SalesmanInputError(messages.INVALID_PURCHASE_QUANTITY);
       state.pending = Object.freeze({ key: key(), body: Object.freeze({ memberCode, saleReference, purchaseQuantity: payload.purchaseQuantity }) });
     }
     const pending = state.pending; state.busy = true;
     try {
       const data = await request('/grants', { method: 'POST', body: pending.body, headers: { 'Idempotency-Key': pending.key } });
-      if (!data.grant?.id) throw Error('Incomplete response. Retry with the original reference.');
+      if (!data.grant?.id) throw new SalesmanInputError('返回结果不完整，请用原单据编号重试。');
       if (generation === epoch) { state.receipt = data.grant; state.pending = null; }
       return data;
     } catch (error) {

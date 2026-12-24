@@ -10,9 +10,11 @@ export function createTurnstileController(config, runtime = { window, document }
   let busy = false;
   let widgetId;
   let loading;
+  let version = 0;
 
   function update(message) {
-    status.textContent = message;
+    if (runtime.show) runtime.show(message);
+    else status.textContent = message;
     send.disabled = busy || !token;
   }
 
@@ -52,6 +54,7 @@ export function createTurnstileController(config, runtime = { window, document }
 
   async function init() {
     if (busy) return;
+    const generation = version;
     token = '';
     retry.hidden = true;
     update('Memuatkan semakan keselamatan…');
@@ -66,31 +69,44 @@ export function createTurnstileController(config, runtime = { window, document }
     }
     try {
       await loadScript();
+      if (generation !== version) return;
       if (widgetId !== undefined) {
         win.turnstile.reset(widgetId);
         return;
       }
       widgetId = win.turnstile.render(doc.getElementById('turnstileWidget'), {
         sitekey: config.turnstileSiteKey,
-        language: 'ms-my',
+        language: runtime.language?.() || 'ms-my',
         size: 'flexible',
         callback(value) {
+          if (generation !== version) return;
           token = value;
           retry.hidden = true;
           update('Semakan berjaya');
         },
-        'expired-callback': () => invalidate('Semakan telah luput. Cuba lagi.'),
-        'error-callback': () => { invalidate('Semakan gagal. Cuba lagi.'); return true; },
-        'timeout-callback': () => invalidate('Masa semakan telah tamat. Cuba lagi.'),
+        'expired-callback': () => generation === version && invalidate('Semakan telah luput. Cuba lagi.'),
+        'error-callback': () => { if (generation === version) invalidate('Semakan gagal. Cuba lagi.'); return true; },
+        'timeout-callback': () => generation === version && invalidate('Masa semakan telah tamat. Cuba lagi.'),
       });
     } catch {
-      invalidate('Semakan tidak dapat dimuatkan. Cuba lagi.');
+      if (generation === version) invalidate('Semakan tidak dapat dimuatkan. Cuba lagi.');
     }
   }
 
   retry.addEventListener('click', () => { if (!busy) void init(); });
   return {
     init,
+    changeLanguage(visible) {
+      if (busy) return;
+      version++;
+      token = '';
+      send.disabled = true;
+      if (widgetId !== undefined) {
+        win.turnstile.remove(widgetId);
+        widgetId = undefined;
+      }
+      if (visible) return init();
+    },
     takeToken() {
       if (busy || !token) throw new Error('Lengkapkan semakan keselamatan dahulu');
       const value = token;

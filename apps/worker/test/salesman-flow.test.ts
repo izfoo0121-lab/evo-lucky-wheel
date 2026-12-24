@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('../../web/public/js/salesman-flow.js', import.meta.url), 'utf8');
-const { createSalesmanFlow } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const { createSalesmanFlow, salesmanErrorText } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const purchase = { memberCode: 'ABC123', saleReference: 'TMP-ONE', purchaseQuantity: 2 };
 function deferred() { let resolve: any; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
 test('unknown grant result freezes payload and retries identical key without double submit', async () => {
@@ -13,9 +13,9 @@ test('unknown grant result freezes payload and retries identical key without dou
   } });
   await f.login('CODE', 'password');
   await assert.rejects(f.grant(purchase), /offline/);
-  assert.throws(() => f.newPurchase(), /result is unconfirmed/);
+  assert.throws(() => f.newPurchase(), /上一单的发放结果尚未确认/);
   const retry = f.grant({ ...purchase, saleReference: 'CHANGED' });
-  await assert.rejects(f.grant(purchase), /Processing/);
+  await assert.rejects(f.grant(purchase), /正在处理/);
   assert.deepEqual(calls[0].body, calls[1].body); assert.equal(calls[0].headers['Idempotency-Key'], calls[1].headers['Idempotency-Key']);
   pending.resolve({ grant: { id: 'g1' } }); await retry;
   assert.equal(f.state.receipt.id, 'g1'); assert.equal(f.state.pending, null);
@@ -41,13 +41,13 @@ test('confirmed success cannot be submitted again and gets a fresh key only for 
     keys.push(opts.headers['Idempotency-Key']); return { grant: { id: `g-${count}` } };
   } });
   await f.login('CODE', 'password'); await f.grant(purchase);
-  await assert.rejects(f.grant(purchase), /already been issued/); assert.equal(keys.length, 1);
+  await assert.rejects(f.grant(purchase), /本单已发放/); assert.equal(keys.length, 1);
   f.newPurchase(); await f.grant({ ...purchase, saleReference: 'NEW-SALE' });
   assert.deepEqual(keys, ['key-1', 'key-2']);
 });
 test('incomplete success response retains purchase identity for safe retry', async () => {
   const f = createSalesmanFlow({ api: async () => ({}) });
-  await assert.rejects(f.grant(purchase), /Incomplete response/);
+  await assert.rejects(f.grant(purchase), /返回结果不完整/);
   assert.deepEqual(f.state.pending.body, purchase); assert.equal(f.state.receipt, null); assert.equal(f.state.busy, false);
 });
 test('first authoritative rejection allows corrected purchase with new key', async () => {
@@ -80,4 +80,13 @@ test('invalid input is rejected before creating pending request', async () => {
     await assert.rejects(f.grant(invalid)); assert.equal(f.state.pending, null);
   }
   assert.equal(calls, 0);
+});
+
+test('salesman errors are Chinese even when the API or browser returns English', () => {
+  const apiError = (code: string) => Object.assign(new Error('Request failed'), { code });
+  assert.match(salesmanErrorText(apiError('SALE_REFERENCE_EXISTS')), /单据.*已发放/);
+  assert.match(salesmanErrorText(apiError('QUOTA_EXCEEDED')), /额度/);
+  assert.match(salesmanErrorText(new TypeError('Failed to fetch')), /网络/);
+  assert.match(salesmanErrorText(apiError('UNKNOWN')), /请求失败/);
+  assert.match(salesmanErrorText(new Error('Unknown error')), /请求失败/);
 });

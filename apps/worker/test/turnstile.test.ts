@@ -9,11 +9,12 @@ async function setup(config: Record<string, string>) {
   const elements = new Map(['turnstileStatus', 'turnstileWidget', 'sendOtpBtn', 'retryTurnstileBtn'].map((id) => [id, { disabled: false, hidden: true, textContent: '', addEventListener() {} }]));
   let options: any;
   let resets = 0;
-  const win = { turnstile: { render(_el: unknown, opts: any) { options = opts; return 'widget'; }, reset() { resets++; } } };
+  const win = { turnstile: { render(_el: unknown, opts: any) { options = opts; return 'widget'; }, remove() {}, reset() { resets++; } } };
   const doc = { getElementById(id: string) { return elements.get(id); } };
-  const controller = createTurnstileController(config, { window: win, document: doc });
+  let language = 'ms-my';
+  const controller = createTurnstileController(config, { window: win, document: doc, language: () => language });
   await controller.init();
-  return { controller, elements, options, resets: () => resets };
+  return { controller, elements, options, switchTo: async (lang: string) => { language = lang; await controller.changeLanguage(true); return options; }, resets: () => resets };
 }
 
 test('live widget requires token, clears expiry/error and resets after submission', async () => {
@@ -90,4 +91,18 @@ test('script load failure stays disabled and retry renders the widget', async ()
   assert.equal(elements.get('sendOtpBtn')?.disabled, true);
   options['timeout-callback']();
   assert.equal(elements.get('retryTurnstileBtn')?.hidden, false);
+});
+
+test('switching customer language discards the old Turnstile token and ignores stale callbacks', async () => {
+  const { controller, options, switchTo } = await setup({ appEnv: 'staging', turnstileMode: 'real', turnstileSiteKey: 'site' });
+  options.callback('old');
+  const zh = await switchTo('zh-cn');
+  assert.equal(zh.language, 'zh-cn');
+  options.callback('late');
+  assert.throws(() => controller.takeToken());
+  const en = await switchTo('en');
+  assert.equal(en.language, 'en');
+  en.callback('current');
+  zh['expired-callback']();
+  assert.equal(controller.takeToken(), 'current');
 });
