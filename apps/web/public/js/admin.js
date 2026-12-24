@@ -10,6 +10,10 @@ let accessSelected = null, accessSequence = 0, accessSaving = false, grantsSeque
 const limit = 25;
 function adminErrorText(error) {
   const messages = {
+    NO_TEST_OTP: '没有可用的测试码，请先在顾客页重新申请。',
+    STAGING_PHONE_DENIED: '该号码未列入测试名单。',
+    INVALID_PHONE: '请输入带国家区号的有效手机号。',
+    OTP_CONFIG_MISSING: '测试验证配置不完整。',
     ADMIN_FORBIDDEN: '管理密钥不正确或已失效，请重新输入。',
     INVALID_ACTIVE_STATUS: '启用状态无效，请刷新后重试。',
     INVALID_BODY: '提交内容无效，请检查后重试。',
@@ -36,11 +40,37 @@ async function action(control, handler) {
   control.disabled = true;
   try { await handler(); } catch (error) {
     if (generation !== session) return;
-    if (error.status === 401 || error.status === 403) logout();
+    if (error.status === 401 || (error.status === 403 && error.code !== 'STAGING_PHONE_DENIED')) logout();
     status(adminErrorText(error), true);
   } finally { control.disabled = false; }
 }
+let testOtpTimer;
+let lookupVersion = 0;
+function clearTestOtp() {
+  lookupVersion++;
+  clearTimeout(testOtpTimer);
+  $('testOtpResult').textContent = '';
+}
+$('testPhone').addEventListener('input', clearTestOtp);
+$('testOtpForm').addEventListener('submit', event => {
+  event.preventDefault();
+  clearTestOtp();
+  const current = lookupVersion;
+  const generation = session;
+  action(event.submitter, async () => {
+    const result = await apiRequest('/api/admin/staging-otp', {
+      method: 'POST', headers: { 'X-Admin-Key': adminKey }, body: { phone: $('testPhone').value.trim() },
+    });
+    if (generation !== session || current !== lookupVersion) return;
+    status('');
+    $('testOtpResult').textContent = `申请编号 ${result.reference} · 验证码 ${result.code}（最多显示 30 秒）`;
+    testOtpTimer = setTimeout(clearTestOtp, Math.min(30000, Math.max(0, result.expiresAt * 1000 - Date.now())));
+  });
+});
 function logout() {
+  clearTestOtp();
+  $('testOtpForm').reset();
+  $('testOtpPanel').hidden = true;
   adminKey = ''; session++; detailRequest++; selected = null;
   $('adminKey').value = ''; $('dashboard').hidden = true; $('loginPanel').hidden = false;
   $('salesRows').replaceChildren(); $('detailRows').replaceChildren(); $('detailsPanel').hidden = true;
@@ -105,7 +135,11 @@ $('loginForm').addEventListener('submit', (event) => {
     try { await loadSales(); } catch (error) { if (generation === session) adminKey = ''; throw error; }
     finally { loginBusy = false; }
     if (generation !== session) return;
-    $('loginPanel').hidden = true; $('dashboard').hidden = false; await loadGrants(0);
+    $('loginPanel').hidden = true; $('dashboard').hidden = false;
+  const config = await apiRequest('/api/auth/config').catch(() => null);
+  if (generation !== session) return;
+  $('testOtpPanel').hidden = !(config?.appEnv === 'staging' && config.smsProvider === 'staging_owner');
+  await loadGrants(0);
   });
 });
 $('createForm').addEventListener('submit', (event) => {

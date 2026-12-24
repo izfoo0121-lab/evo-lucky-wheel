@@ -50,7 +50,7 @@ test('restored visits retain original expiry rather than extending on page load'
 });
 test('failed resend preserves original OTP and binds verification to its original phone', async () => {
   const otp = createOtpLifecycle();
-  assert.throws(() => otp.forPhone('+14155550199'), /Minta kod SMS/);
+  assert.throws(() => otp.forPhone('+14155550199'), { message: 'Sila minta kod pengesahan terlebih dahulu.' });
   await otp.send('+14155550199', async () => ({ challengeId: 'original' }));
   for (const reason of ['rate limited', 'network failure']) {
     await assert.rejects(otp.send('+14155550200', async () => { throw Error(reason); }), new RegExp(reason));

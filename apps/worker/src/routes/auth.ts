@@ -1,3 +1,4 @@
+import { checkOwnerOtp, stagingLimit } from '../lib/staging-otp.ts';
 import { Hono } from 'hono';
 import { AppError } from '../db/helpers.ts';
 import type { TelegramLoginWidgetPayload } from '../lib/telegram.ts';
@@ -16,7 +17,7 @@ export const authRoutes = new Hono<AppContextEnv>();
 
 authRoutes.use('/otp/*', async (c, next) => {
   const env = c.env;
-  if (env.APP_ENV !== 'local' && (
+  if (!checkOwnerOtp(env) && env.APP_ENV !== 'local' && (
     !['twilio_verify', 'webhook', 'whatsapp_reserved'].includes(env.SMS_PROVIDER) ||
     env.ALLOW_MOCK_OTP === 'true' || env.TURNSTILE_MODE !== 'real' ||
     !env.TURNSTILE_SECRET_KEY || !env.TURNSTILE_SITE_KEY
@@ -47,7 +48,8 @@ authRoutes.get('/me', requireUserAuth, async (c) => {
 
 authRoutes.post('/otp/send', async (c) => {
   const body = await c.req.json<{ phone: string; turnstileToken?: string; salesCode?: string }>();
-  const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || null;
+  const ip = c.req.header('cf-connecting-ip') ||
+    (c.env.APP_ENV === 'staging' ? 'unknown' : c.req.header('x-forwarded-for') || null);
   const result = await sendOtpChallenge(c.env, {
     phone: body.phone || '',
     turnstileToken: body.turnstileToken,
@@ -66,6 +68,12 @@ authRoutes.post('/otp/verify', async (c) => {
     source?: string;
     guestClaimToken?: string;
   }>();
+  if (checkOwnerOtp(c.env)) {
+    const ip = c.req.header('cf-connecting-ip') || 'unknown';
+    if (!(await stagingLimit(c.env.DB, 'otp:verify:' + ip, 60, 60)).allowed) {
+      throw new AppError(429, 'OTP_IP_LIMIT', 'Too many verification requests');
+    }
+  }
   const result = await verifyOtpAndLogin(c.env, {
     challengeId: body.challengeId || '',
     phone: body.phone || '',

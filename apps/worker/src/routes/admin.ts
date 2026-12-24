@@ -1,3 +1,4 @@
+import { latestOwnerCode, ownerOtp } from '../lib/staging-otp.ts';
 import { getAccess, presentAccess, updateAccess, listGrants } from '../services/ticket-grants.service.ts';
 import { AppError } from '../db/helpers.ts';
 import { createSalesman, listAcquisitions, listSalesmen, updateSalesman } from '../services/salesman.service.ts';
@@ -9,6 +10,14 @@ import { reclaimExpiredGuestHolds } from '../services/wheel.service.ts';
 export const adminRoutes = new Hono<AppContextEnv>();
 
 adminRoutes.use('*', requireAdminKey);
+
+adminRoutes.post('/staging-otp', async c => {
+  c.header('Cache-Control', 'no-store');
+  if (c.env.APP_ENV !== 'staging' || c.env.SMS_PROVIDER !== ownerOtp) {
+    throw new AppError(404, 'NOT_FOUND', 'Not found');
+  }
+  return c.json(await latestOwnerCode(c.env, (await readObject(c.req)).phone));
+});
 
 adminRoutes.post('/settle-commissions', async (c) => {
   const result = await settleMatureCommissions(c.env.DB);

@@ -50,7 +50,7 @@
           <p id="pendingClaimText" class="muted"></p>
           <button id="claimVerifyBtn" class="btn btn-primary btn-block">Sahkan nombor telefon</button>
         </div>
-        <div class="card"><h2>Cara menyertai</h2><ol class="muted"><li>Tekan “Putar sekarang” untuk melihat keputusan.</li><li>Masukkan nombor telefon, minta kod SMS dan masukkan kod tersebut.</li><li>Pendaftaran selesai apabila anda melihat “Pendaftaran berjaya”.</li></ol><p class="muted">Anda juga boleh menekan “Daftar / Log masuk” di atas.</p></div>
+        <div class="card"><h2>Cara menyertai</h2><ol class="muted"><li>Tekan “Putar sekarang” untuk melihat keputusan.</li><li id="otpInstructions">Masukkan nombor telefon, minta kod SMS dan masukkan kod tersebut.</li><li>Pendaftaran selesai apabila anda melihat “Pendaftaran berjaya”.</li></ol><p class="muted">Anda juga boleh menekan “Daftar / Log masuk” di atas.</p></div>
       </section>
       <section id="authPanel" class="card hidden" aria-labelledby="authTitle" tabindex="-1">
         <div class="row auth-heading"><h2 id="authTitle">Sahkan nombor telefon</h2><button id="closeAuthBtn" class="btn btn-ghost" type="button">Kembali</button></div>
@@ -63,7 +63,7 @@
           <button id="retryTurnstileBtn" class="btn btn-ghost" type="button" hidden>Cuba semula semakan keselamatan</button>
           <button id="sendOtpBtn" class="btn btn-ghost" type="button" disabled>Hantar kod SMS</button>
           <p id="otpHint" class="muted" role="status"></p>
-          <label for="otpCodeInput">Kod SMS 6 digit</label>
+          <label id="otpCodeLabel" for="otpCodeInput">Kod SMS 6 digit</label>
           <input id="otpCodeInput" class="input" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required />
           <button id="verifyOtpBtn" class="btn btn-primary btn-block" type="submit">Sahkan dan teruskan</button>
           <p id="authStatus" role="status" aria-live="polite"></p>

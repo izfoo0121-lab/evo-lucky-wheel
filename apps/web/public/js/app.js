@@ -49,16 +49,17 @@ function errorText(error) {
     TG_PROOF_EXPIRED: 'Kebenaran Telegram telah tamat. Buka semula EVO Club melalui bot atau gunakan nombor telefon. Hadiah yang sudah dituntut kekal dalam akaun anda.',
     INVALID_TG_INIT_DATA: 'Sesi Telegram telah tamat. Buka semula EVO Club atau gunakan nombor telefon.',
     INVALID_TG_PROOF: 'Buka semula EVO Club melalui Telegram sebelum memautkan akaun.',
-    OTP_INVALID: 'Kod salah. Semak kod SMS dan cuba lagi.', OTP_EXPIRED: 'Kod telah tamat tempoh. Minta kod baharu.',
+      OTP_CONFIG_MISSING: 'Pengesahan telefon belum tersedia. Hubungi pentadbir.',
+    OTP_INVALID: 'Kod tidak sah. Semak kod terkini atau minta kod baharu.', OTP_EXPIRED: 'Kod telah tamat tempoh. Minta kod baharu.',
     NO_SPIN_TICKETS: 'Tiada baki putaran.', GUEST_ALREADY_CLAIMED: 'Percubaan ini telah dituntut. Sahkan nombor telefon untuk log masuk.',
     INVALID_PHONE: 'Masukkan nombor telefon yang sah dengan kod negara.', RATE_LIMITED: 'Terlalu banyak cubaan. Cuba lagi sebentar nanti.',
     OTP_COOLDOWN: 'Kod sudah dihantar. Tunggu satu minit sebelum mencuba lagi.',
     OTP_PHONE_LIMIT: 'Had permintaan kod untuk nombor ini telah dicapai. Cuba lagi kemudian.',
     OTP_IP_LIMIT: 'Terlalu banyak permintaan daripada rangkaian ini. Cuba lagi kemudian.',
     OTP_LOCKED: 'Kod tidak lagi sah atau had cubaan telah dicapai. Minta kod baharu.',
-    OTP_ALREADY_USED: 'Kod sudah digunakan. Minta kod baharu.', OTP_NOT_FOUND: 'Minta kod SMS baharu.',
+    OTP_ALREADY_USED: 'Kod sudah digunakan. Minta kod baharu.', OTP_NOT_FOUND: 'Minta kod pengesahan baharu.',
     OTP_CONCURRENT_USE: 'Kod sudah digunakan atau tamat tempoh. Minta kod baharu.',
-    INVALID_OTP_FORMAT: 'Masukkan kod SMS 6 digit.',
+    INVALID_OTP_FORMAT: 'Masukkan kod pengesahan 6 digit.',
     SALESMAN_LINK_INVALID: 'Pautan jemputan tidak sah atau tidak aktif. Minta pautan baharu daripada jurujual.',
     TURNSTILE_FAILED: 'Semakan keselamatan gagal. Cuba lagi.', USER_SUSPENDED: 'Akaun tidak aktif. Hubungi penganjur.',
   };
@@ -114,7 +115,7 @@ function render() {
   if (pending?.claimed) {
     $('pendingClaimText').textContent = 'Putaran ini telah dituntut. Log masuk dengan nombor telefon asal untuk melihat keputusan.';
   } else if (pending?.uncertain) {
-    $('pendingClaimText').textContent = 'Keputusan belum dapat disahkan. Muat semula halaman atau minta kod SMS baharu untuk nombor asal.';
+    $('pendingClaimText').textContent = 'Keputusan belum dapat disahkan. Muat semula halaman atau minta kod pengesahan baharu untuk nombor asal.';
   } else if (ready && pending) {
     const index = prizes.findIndex(p => p.id === pending.prize?.id);
     $('pendingClaimText').textContent = `Keputusan direkodkan: ${prizeLabel(pending.prize, index)}. Sahkan nombor telefon dalam masa 30 minit selepas putaran.`;
@@ -195,6 +196,11 @@ async function init() {
   try {
     const { config, prizes: availablePrizes, wheelError } = await loadCustomerSetup(apiRequest);
     botUrl = /^[a-zA-Z0-9_]{2,29}bot$/i.test(config.tgBotUsername || '') ? 'https://t.me/' + config.tgBotUsername : '';
+    if (config.appEnv === 'staging' && config.smsProvider === 'staging_owner') {
+      $('otpInstructions').textContent = 'Ujian dalaman: gunakan nombor yang diluluskan dan dapatkan kod daripada pentadbir. Tiada SMS dihantar.';
+      $('sendOtpBtn').textContent = 'Minta kod ujian';
+      $('otpCodeLabel').textContent = 'Kod ujian 6 digit';
+    }
     prizes = availablePrizes;
     wheelReady = !wheelError;
     if (!turnstile) turnstile = createTurnstileController(config);
@@ -272,6 +278,11 @@ $('sendOtpBtn').addEventListener('click', async () => {
       method: 'POST', body: { phone, turnstileToken, salesCode: flow.salesCode(salesVisit) || undefined },
     }));
     $('otpCodeInput').value = '';
+    if (response.provider === 'staging_owner') {
+      $('otpHint').textContent = `Rujukan: ${response.challengeId.slice(-8)}. Jika nombor ini layak, minta kod daripada pentadbir dalam masa 5 minit. Tiada SMS dihantar.`;
+      $('authStatus').textContent = response.salesInactive ? 'Jurujual tidak aktif. Anda masih boleh mendaftar.' : 'Permintaan kod diterima.';
+      return;
+    }
     $('otpHint').textContent = response.debugCode ? `Kod ujian tempatan: ${response.debugCode}` : 'Kod dihantar. Semak SMS anda.';
     $('authStatus').textContent = response.salesInactive
       ? 'Kod dihantar. Jurujual ini tidak aktif. Anda masih boleh mendaftar tetapi pendaftaran ini tidak dikreditkan kepada jurujual.'
@@ -285,7 +296,7 @@ $('otpForm').addEventListener('invalid', (event) => {
   if (event.target !== first) return;
   $('authStatus').textContent = first.id === 'otpPhoneInput'
     ? 'Masukkan nombor telefon dengan kod negara.'
-    : 'Masukkan kod SMS 6 digit.';
+    : 'Masukkan kod pengesahan 6 digit.';
   first.focus();
 }, true);
 $('otpForm').addEventListener('submit', async (event) => {

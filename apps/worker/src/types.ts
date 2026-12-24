@@ -4,6 +4,8 @@ export interface Env {
   JWT_SECRET: string;
   ADMIN_API_KEY?: string;
   SMS_PROVIDER: string;
+  STAGING_OTP_PHONES?: string;
+  STAGING_OTP_SECRET?: string;
   ALLOW_MOCK_OTP?: string;
   MOCK_OTP_CODE?: string;
   TWILIO_ACCOUNT_SID?: string;

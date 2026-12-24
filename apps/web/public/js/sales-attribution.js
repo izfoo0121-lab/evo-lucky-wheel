@@ -53,7 +53,7 @@ export function createOtpLifecycle() {
       return response;
     },
     forPhone(phone) {
-      if (!challenge) throw new Error('Minta kod SMS dahulu.');
+      if (!challenge) throw new Error('Sila minta kod pengesahan terlebih dahulu.');
       if (phone !== challenge.phone) throw new Error('Nombor telefon telah berubah. Minta kod baharu atau gunakan nombor asal untuk pengesahan.');
       return { ...challenge };
     },
