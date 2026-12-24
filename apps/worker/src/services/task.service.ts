@@ -4,6 +4,8 @@ import { checkTelegramChannelMembership } from '../lib/telegram.ts';
 import type { Env, UserRow } from '../types.ts';
 
 const SHARE_DAILY_TARGET = 2;
+// Only the legacy local demo funds draws through tasks. Live Club tickets are purchase-backed.
+const demoTasks = (env: Env) => env.APP_ENV === 'local';
 
 export async function getTasksOverview(env: Env, userId: string) {
   const today = todayDateStr();
@@ -47,13 +49,13 @@ export async function getTasksOverview(env: Env, userId: string) {
     checkin: {
       doneToday: Boolean(todayCheckin),
       currentStreak: latestCheckin?.streak ?? 0,
-      rewardTickets: 1,
+      rewardTickets: demoTasks(env) ? 1 : 0,
     },
     shareTask: {
       todayUniqueClicks: shareCountRow?.cnt ?? 0,
       targetClicks: SHARE_DAILY_TARGET,
       rewardedToday: Boolean(shareRewarded),
-      rewardTickets: 1,
+      rewardTickets: demoTasks(env) ? 1 : 0,
       referralCode: user.referral_code,
     },
     tgChannelTask: {
@@ -80,7 +82,7 @@ export async function performDailyCheckin(env: Env, userId: string) {
     .first<{ streak: number }>();
 
   const streak = prev ? prev.streak + 1 : 1;
-  const rewardTickets = streak % 7 === 0 ? 2 : 1;
+  const rewardTickets = demoTasks(env) ? (streak % 7 === 0 ? 2 : 1) : 0;
 
   try {
     await env.DB.prepare(
@@ -93,7 +95,7 @@ export async function performDailyCheckin(env: Env, userId: string) {
     throw new AppError(409, 'ALREADY_CHECKED_IN', 'Already checked in today');
   }
 
-  await env.DB.prepare(
+  if (rewardTickets) await env.DB.prepare(
     'UPDATE users SET spin_tickets = spin_tickets + ?, updated_at = ? WHERE id = ?'
   )
     .bind(rewardTickets, now, userId)
@@ -153,7 +155,7 @@ export async function recordShareClick(
   const uniqueClicks = countRow?.cnt ?? 0;
   let rewardGranted = false;
 
-  if (uniqueClicks >= SHARE_DAILY_TARGET) {
+  if (demoTasks(env) && uniqueClicks >= SHARE_DAILY_TARGET) {
     const rewardRes = await env.DB.prepare(
       `INSERT OR IGNORE INTO task_completions (id, user_id, task_code, period_key, reward_tickets, meta_json, created_at)
        VALUES (?, ?, 'SHARE_CLICK_DAILY', ?, 1, ?, ?)`

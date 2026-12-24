@@ -3,3 +3,23 @@
 .user-id{font-family:ui-monospace,monospace;font-size:12px;overflow-wrap:anywhere;max-width:240px}
 
 #grantFilter{width:auto;max-width:280px}#allGrantRows td{overflow-wrap:anywhere}#accessPanel small{display:block;margin-top:8px}
+
+#poolPanel summary { cursor:pointer;font-weight:700;font-size:19px }
+#poolPanel summary small { color:#fbbf24;margin-left:.5rem }
+#poolChoice { width:auto }
+#poolEditor { padding:0;border:0;margin:0;min-width:0 }
+.pool-limit,.pool-row { display:grid;gap:12px;align-items:center;grid-template-columns:repeat(2,minmax(0,1fr)) auto }
+.pool-row { padding:14px 0;border-top:1px solid #35425b;grid-template-columns:repeat(4,minmax(0,1fr)) auto auto }
+.pool-row small { grid-column:1/-1;color:#acbed6 }
+#poolEstimate { color:#fbbf24;font-weight:700 }
+#poolEditor label { font-size:14px }
+#poolEditor .input { margin-top:6px;min-width:0 }
+@media(max-width:720px){.pool-row,.pool-limit{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+#clubControl { min-width:0;margin:20px 0;border:1px solid var(--border);border-radius:12px }
+#poolPanel select { max-width:100%;min-width:0 }
+#poolPanel .pool-limit { margin:14px 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)) }
+#poolPanel .pool-row { grid-template-columns:repeat(auto-fit,minmax(min(100%,116px),1fr)) }
+#poolPanel .pool-row .btn { padding:10px }
+#poolPanel .pool-row input:read-only[type=number] { opacity:.7 }
+#controlLabel { font-weight:700;color:#fbbf24 }

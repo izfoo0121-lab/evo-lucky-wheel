@@ -8,7 +8,18 @@ export function memberTitle(action, response) {
   }
 }
 
+export function memberPool(user, pools) {
+  if (user?.purchaseTickets && pools.purchase[0]?.purchaseFirst) return 'purchase';
+  if (!user || (user.introAvailable && pools.welcome.length)) return 'welcome';
+  if (user.purchaseTickets && pools.purchase.length) return 'purchase';
+  if (user.legacyTickets && pools.legacy.length) return 'legacy';
+  return user.introAvailable ? 'welcome' : user.legacyTickets ? 'legacy' : 'purchase';
+}
+
 export function prizeLabel(prize, index = -1) {
+  if (prize?.pool === 'LEGACY' && prize.discountCents > 0) return prize.title || 'Baucar terdahulu';
+  if (prize?.discountCents > 0) return 'RM ' + (prize.discountCents / 100).toFixed(2);
+  if (prize?.discountBps > 0) return (prize.discountBps / 100) + '%';
   if (prize?.prizeType === 'TICKET_BONUS') return 'Putaran bonus';
   if (prize?.prizeType === 'NONE') return 'Terima kasih';
   return index >= 0 ? `Hadiah ${index + 1}` : 'Hadiah';
@@ -28,6 +39,8 @@ export async function loadCustomerSetup(api) {
   const prizes = wheel.status === 'fulfilled' && Array.isArray(wheel.value.prizes) ? wheel.value.prizes : [];
   return {
     config: auth.value,
+    legacyPrizes: wheel.status === 'fulfilled' ? wheel.value.legacyPrizes ?? [] : [],
+    purchasePrizes: wheel.status === 'fulfilled' ? wheel.value.purchasePrizes ?? [] : [],
     prizes,
     wheelError: wheel.status === 'rejected' ? wheel.reason : prizes.length ? null : new Error('Roda belum dibuka.'),
   };
@@ -190,7 +203,7 @@ export function createCustomerFlow({ api, storage }) {
       state.trialExpired = false;
       return response.claimedReward;
     },
-    async spin(fingerprint, salesCode = '') {
+    async spin(fingerprint, salesCode = '', preview) {
       const version = epoch;
       expireTrial();
       const token = state.token;
@@ -211,26 +224,29 @@ export function createCustomerFlow({ api, storage }) {
           if (pendingSpinKey === key) pendingSpinKey = '';
         };
         try {
-          response = await api('/api/wheel/spin', { method: 'POST', token, headers: { 'Idempotency-Key': key } });
+          response = await api('/api/wheel/spin', { method: 'POST', token, body:{ preview }, headers: { 'Idempotency-Key': key } });
         } catch (error) {
           // Keep uncertain requests through timeouts, logout, and page reload.
-          if (['NO_SPIN_TICKETS', 'IDEMPOTENCY_CONFLICT'].includes(error.code)) finish();
+          if (['NO_SPIN_TICKETS', 'IDEMPOTENCY_CONFLICT', 'NO_PRIZES_AVAILABLE', 'WHEEL_CHANGED'].includes(error.code)) finish();
           throw error;
         }
         if (version !== epoch) return null;
         refreshSequence++;
         state.trialExpired = false;
         state.user.spinTickets = response.remainingTickets;
+        state.user.introAvailable = response.introAvailable ?? false;
+        state.user.purchaseTickets = response.purchaseTickets ?? 0;
+        state.user.legacyTickets = response.legacyTickets ?? 0;
         finish();
       } else {
-        response = await api('/api/wheel/guest-spin', { method: 'POST', body: { guestFingerprint: fingerprint, salesCode: salesCode || undefined, utmSource: 'h5' } });
+        response = await api('/api/wheel/guest-spin', { method: 'POST', body: { preview, guestFingerprint: fingerprint, salesCode: salesCode || undefined, utmSource: 'h5' } });
         if (version !== epoch) return null;
         state.trialExpired = false;
         write('tgg_guest_expiry', String(response.expiresAt || ''));
-        const { id, code, prizeType } = response.prize;
+        const { id, code, prizeType, discountCents, discountBps } = response.prize;
         if (response.salesCode !== undefined) salesCode = response.salesCode || '';
         write('tgg_guest_sales', salesCode);
-        state.pending = { salesCode, expiresAt: response.expiresAt, claimToken: response.claimToken, prize: { id, code, prizeType } };
+        state.pending = { salesCode, expiresAt: response.expiresAt, claimToken: response.claimToken, prize: { id, code, prizeType, discountCents, discountBps } };
         write('tgg_guest_claim_token', response.claimToken);
         write('tgg_guest_claim_prize', JSON.stringify(state.pending.prize));
       }

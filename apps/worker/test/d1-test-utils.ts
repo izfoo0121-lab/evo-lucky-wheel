@@ -87,3 +87,8 @@ export function createTestEnv(db: D1Database): Env {
     COMMISSION_SETTLE_DELAY_HOURS: '0',
   };
 }
+
+export async function wheelPreview(env:Env,pool='WELCOME') {
+  return (await env.DB.prepare('SELECT preview FROM club_preview WHERE pool=?')
+    .bind(pool).first<{preview:string}>())!.preview;
+}

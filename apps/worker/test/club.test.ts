@@ -1,3 +1,4 @@
+import { wheelPreview } from './d1-test-utils.ts';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { createD1Shim, createTestEnv } from './d1-test-utils.ts';
@@ -161,7 +162,7 @@ test('guest response lost then rescan recovers original active seller even when 
   sqlite.exec("INSERT INTO salesmen (id, name, code, created_at) VALUES ('d','David','DAVID',1),('j','Jason','JASON',1)");
   const spin = async (salesCode: string) => {
     const result = await app.request('/api/wheel/guest-spin', {
-      method: 'POST', body: JSON.stringify({ guestFingerprint: 'replay-seller', salesCode }),
+      method: 'POST', body: JSON.stringify({ preview:await wheelPreview(env), guestFingerprint: 'replay-seller', salesCode }),
     }, env);
     assert.equal(result.status, 200);
     return await result.json() as any;

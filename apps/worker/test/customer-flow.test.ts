@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('../../web/public/js/customer-flow.js', import.meta.url), 'utf8');
-const { memberTitle, miniAppTrialStorage, createCustomerFlow, loadCustomerSetup, prizeLabel, wheelTarget } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const { memberPool, memberTitle, miniAppTrialStorage, createCustomerFlow, loadCustomerSetup, prizeLabel, wheelTarget } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 function storage() { const data = new Map(); return { getItem: (k: string) => data.get(k), setItem: (k: string, v: string) => data.set(k, v), removeItem: (k: string) => data.delete(k) }; }
 const user = { id: 'u1', phoneE164: '+6591234567', spinTickets: 1 };
 test('empty or unavailable wheel preserves auth setup and allows phone registration', async () => {
@@ -357,4 +357,61 @@ test('a definite OTP rejection retains the pending prize deadline', async () => 
   await assert.rejects(f.verify({ phone: user.phoneE164, challengeId: 'c' }, 'wrong'), /wrong OTP/);
   assert.equal(f.state.pending.expiresAt, expiresAt);
   assert.equal(store.getItem('tgg_guest_expiry'), String(expiresAt));
+});
+
+test('paused welcome preview uses verified purchase balance and preserves intro after the response', async () => {
+  const pools = { welcome:[], purchase:[{}], legacy:[{}] };
+  const member = {...user, introAvailable:true, spinTickets:2, purchaseTickets:1, legacyTickets:0};
+  assert.equal(memberPool(member,pools),'purchase');
+  assert.equal(memberPool({...member,introAvailable:true},{...pools,welcome:[{}],purchase:[{purchaseFirst:true}]}),'purchase');
+  assert.equal(memberPool({...member,introAvailable:true},{...pools,welcome:[{}],purchase:[{purchaseFirst:false}]}),'welcome');
+  assert.equal(memberPool({...member,purchaseTickets:0},pools),'welcome');
+  assert.equal(memberPool({...member,purchaseTickets:0,legacyTickets:1},pools),'legacy');
+  const f = createCustomerFlow({ storage: storage(), api:async (path:string) =>
+    path.endsWith('/spin') ? { reward:{prize:{id:'p'}},remainingTickets:1,introAvailable:true,
+      purchaseTickets:0,legacyTickets:0 } : {token:'session',user:member} });
+  await f.verify({phone:user.phoneE164,challengeId:'demo'},'123456');
+  await f.spin('device');
+  assert.equal(f.state.user.introAvailable,true);
+  assert.equal(f.state.user.purchaseTickets,0);
+  assert.equal(memberPool(f.state.user,pools),'welcome');
+});
+
+test('replaying a retired reward keeps only current slices for the next draw', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const page = await readFile(new URL('../../web/public/js/app.js',import.meta.url),'utf8');
+  const animation = page.slice(page.indexOf('async function animate('),page.indexOf('async function init('));
+  const handler = page.slice(page.indexOf("$('spinBtn').addEventListener('click'"),page.indexOf("$('sendOtpBtn').addEventListener"));
+  const current = {id:'live',pool:'PURCHASE',discountCents:177,preview:'latest'};
+  const retired = {id:'old',pool:'PURCHASE',discountCents:50};
+  let replay = true;
+  const result: string[] = [];
+  const context:any = {
+    $:()=>({addEventListener:(_:string,fn:Function)=>{context.click=fn;}}),
+    ready:true,wheelReady:true,busy:false,selectedPool:'purchase',angle:0,
+    pools:{purchase:[current]},prizes:[current], fingerprint:'test',salesVisit:{getCode:()=>''},
+    flow:{state:{user:{purchaseTickets:2}},hasUnresolvedSpin:()=>replay,spin:async()=>{
+      if (replay) { replay=false; return retired; }
+      return current;
+    }},
+    apiRequest:async()=>({prizes:[],purchasePrizes:[current],legacyPrizes:[]}),
+    ui:{set:(key:string,label:string)=>{if(key==='drawResult')result.push(label);}},
+    message:(_:string,label:string)=>label,prizeText:prizeLabel,salesBanner(){},showStatus(){},
+    render(){if(context.selectedPool===null){context.selectedPool='purchase';context.prizes=[...context.pools.purchase];}},
+    matchMedia:()=>({matches:true}),performance:{now:()=>1},requestAnimationFrame:(fn:Function)=>fn(2),
+    wheelTarget,drawWheel(){},errorText:(error:Error)=>{throw error;},
+  };
+  runInNewContext(animation+'\n'+handler,context);
+  await context.click();
+  assert.deepEqual(result,['RM 0.50']);
+  assert.deepEqual(Array.from(context.prizes,(p:any)=>p.id),['live']);
+  await context.click();
+  assert.deepEqual(result,['RM 0.50','RM 1.77']);
+  assert.deepEqual(Array.from(context.prizes,(p:any)=>p.id),['live']);
+  replay=true;
+  context.apiRequest=async()=>{throw Error('offline');};
+  context.errorText=()=> 'offline';
+  await context.click();
+  assert.equal(result.at(-1),'RM 0.50');
+  assert.equal(context.prizes.length,0);
 });

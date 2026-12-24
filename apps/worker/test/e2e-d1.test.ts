@@ -1,3 +1,4 @@
+import { wheelPreview } from './d1-test-utils.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createD1Shim, createTestEnv } from './d1-test-utils.ts';
@@ -39,7 +40,7 @@ test('Full E2E MVP flow: guest spin -> OTP verify & claim -> tasks -> agent rede
 
   // 2. Guest trial spin ("先试玩转盘，领奖再验证")
   const gSpin = await req(env, 'POST', '/api/wheel/guest-spin', {
-    guestFingerprint: 'gfp_test_visitor_001',
+    preview:await wheelPreview(env), guestFingerprint: 'gfp_test_visitor_001',
     refCode: 'DEMO888',
     utmSource: 'whatsapp',
   });
@@ -75,7 +76,11 @@ test('Full E2E MVP flow: guest spin -> OTP verify & claim -> tasks -> agent rede
   assert.ok(userToken);
   assert.equal(otpVerify.json.user.referredByUserId, 'user_demo_ref');
   assert.ok(otpVerify.json.claimedReward?.coupon?.code);
-  const couponCode = otpVerify.json.claimedReward.coupon.code as string;
+  // Exercise the pre-Club agent workflow with a historical coupon only.
+  const couponCode = 'LEGACY-E2E';
+  sqlite.prepare(`INSERT INTO coupons (id,code,user_id,prize_id,title,expires_at,created_at)
+    SELECT 'legacy_e2e',?,user_id,'prize_cash_5','Legacy',expires_at,created_at FROM coupons WHERE code=?`)
+    .run(couponCode,otpVerify.json.claimedReward.coupon.code);
 
   // 5. Daily check-in + Share click + TG bind + Channel verification
   const checkin = await req(env, 'POST', '/api/tasks/checkin', undefined, {
@@ -132,7 +137,7 @@ test('Full E2E MVP flow: guest spin -> OTP verify & claim -> tasks -> agent rede
     env,
     'POST',
     '/api/wheel/spin',
-    {},
+    {preview:await wheelPreview(env,'LEGACY')},
     { Authorization: `Bearer ${userToken}`, 'Idempotency-Key': 'spin-idem-1' }
   );
   assert.equal(spinRes1.status, 200);
@@ -140,7 +145,7 @@ test('Full E2E MVP flow: guest spin -> OTP verify & claim -> tasks -> agent rede
     env,
     'POST',
     '/api/wheel/spin',
-    {},
+    {preview:await wheelPreview(env,'LEGACY')},
     { Authorization: `Bearer ${userToken}`, 'Idempotency-Key': 'spin-idem-1' }
   );
   assert.equal(spinRes2.status, 200);

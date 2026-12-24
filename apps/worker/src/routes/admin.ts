@@ -1,3 +1,4 @@
+import { controls, readPool, publishPool } from '../services/club-pools.ts';
 import { latestOwnerCode, ownerOtp } from '../lib/staging-otp.ts';
 import { getAccess, presentAccess, updateAccess, listGrants } from '../services/ticket-grants.service.ts';
 import { AppError } from '../db/helpers.ts';
@@ -10,6 +11,22 @@ import { reclaimExpiredGuestHolds } from '../services/wheel.service.ts';
 export const adminRoutes = new Hono<AppContextEnv>();
 
 adminRoutes.use('*', requireAdminKey);
+
+adminRoutes.get('/club-control', async c => {
+  c.header('Cache-Control','no-store');
+  return c.json(await controls(c.env.DB));
+});
+adminRoutes.put('/club-control', async c => c.json(await controls(c.env.DB,await readObject(c.req))));
+for (const action of ['restore','stock'] as const) {
+  adminRoutes.post('/pools/:pool/'+action, async c =>
+    c.json(await publishPool(c.env.DB,c.req.param('pool')!,await readObject(c.req),action)));
+}
+adminRoutes.get('/pools/:pool', async c => {
+  c.header('Cache-Control', 'no-store');
+  return c.json(await readPool(c.env.DB, c.req.param('pool')));
+});
+adminRoutes.put('/pools/:pool', async c =>
+  c.json(await publishPool(c.env.DB, c.req.param('pool'), await readObject(c.req))));
 
 adminRoutes.post('/staging-otp', async c => {
   c.header('Cache-Control', 'no-store');

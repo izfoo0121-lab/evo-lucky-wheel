@@ -8,6 +8,7 @@ import {
   claimGuestSpinIfPresent,
   guestTrialSpin,
   listActivePrizes,
+  reclaimExpiredGuestHolds,
   listUserCoupons,
   spinWheelAuthenticated,
 } from '../services/wheel.service.ts';
@@ -15,22 +16,27 @@ import {
 export const wheelRoutes = new Hono<AppContextEnv>();
 
 wheelRoutes.get('/prizes', async (c) => {
-  const prizes = await listActivePrizes(c.env.DB);
-  return c.json({
-    prizes: prizes.map((p) => ({
-      id: p.id,
-      code: p.code,
-      title: p.title,
-      description: p.description,
-      prizeType: p.prize_type,
-      discountBps: p.discount_bps,
-      discountCents: p.discount_cents,
-      minSpendCents: p.min_spend_cents,
-      ticketBonus: p.ticket_bonus,
-      remainingStock:
-        p.stock_total === null ? null : Math.max(0, p.stock_total - p.stock_used - p.stock_reserved),
-    })),
-  });
+  c.header('Cache-Control', 'no-store');
+  const [initial, purchase, legacy] = await Promise.all([
+    listActivePrizes(c.env.DB), listActivePrizes(c.env.DB, 'PURCHASE'), listActivePrizes(c.env.DB, 'LEGACY'),
+  ]);
+  // Without cron a full pool of abandoned holds would otherwise disable the spin button forever.
+  const welcome = !initial.length && await reclaimExpiredGuestHolds(c.env.DB)
+    ? await listActivePrizes(c.env.DB) : initial;
+  const describe = (prizes: typeof welcome) => prizes.map((p) => ({
+    id: p.id,
+    pool: p.pool,
+    code: p.code,
+    title: p.title,
+    description: p.description,
+    prizeType: p.prize_type,
+    discountBps: p.discount_bps,
+    discountCents: p.discount_cents,
+    minSpendCents: p.min_spend_cents,
+    ticketBonus: p.ticket_bonus,
+    remainingStock:p.available, preview:p.preview, purchaseFirst:Boolean(p.purchase_first),
+  }));
+  return c.json({ prizes: describe(welcome), purchasePrizes: describe(purchase), legacyPrizes: describe(legacy) });
 });
 
 wheelRoutes.post('/guest-status', async (c) => {
@@ -47,6 +53,7 @@ wheelRoutes.post('/guest-status', async (c) => {
 
 wheelRoutes.post('/guest-spin', async (c) => {
   const body = await c.req.json<{
+    preview?: string;
     guestFingerprint: string;
     salesCode?: string;
     refCode?: string;
@@ -54,6 +61,7 @@ wheelRoutes.post('/guest-spin', async (c) => {
   }>();
   const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || null;
   const result = await guestTrialSpin(c.env, {
+    preview: typeof body.preview==='string' ? body.preview : '',
     guestFingerprint: body.guestFingerprint || '',
     salesCode: body.salesCode,
     refCode: body.refCode,
@@ -81,15 +89,17 @@ wheelRoutes.post('/recover-guest', requireUserAuth, async (c) => {
 
 wheelRoutes.post('/spin', requireUserAuth, async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json<{ idempotencyKey?: string }>().catch(() => ({} as { idempotencyKey?: string }));
+  const body = await c.req.json<{ idempotencyKey?: string; preview?: string }>().catch(() => ({} as { idempotencyKey?: string; preview?: string }));
   const idempotencyKey =
     c.req.header('idempotency-key') || body.idempotencyKey || randomId('spinreq');
-  const result = await spinWheelAuthenticated(c.env, userId, idempotencyKey);
+  const result = await spinWheelAuthenticated(c.env, userId, idempotencyKey, typeof body.preview==='string' ? body.preview : '');
   return c.json(result);
 });
 
 wheelRoutes.get('/coupons', requireUserAuth, async (c) => {
   const userId = c.get('userId');
-  const coupons = await listUserCoupons(c.env.DB, userId);
-  return c.json({ coupons });
+  const cursor = c.req.query('cursor') ?? null;
+  if (c.req.query('offset') !== undefined || (cursor !== null && (!cursor || cursor.length > 256))) throw new AppError(400,'INVALID_PAGINATION','Invalid cursor');
+  c.header('Cache-Control','private, no-store');
+  return c.json(await listUserCoupons(c.env.DB, userId, cursor));
 });

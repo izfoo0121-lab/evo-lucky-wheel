@@ -6,6 +6,54 @@
 <p id="status" role="status" aria-live="polite"></p>
 <section id="loginPanel" class="card"><h2>老板登录</h2><form id="loginForm" class="stack"><label for="adminKey">管理密钥 ADMIN_API_KEY</label><input id="adminKey" class="input" type="password" required autocomplete="off"><p class="muted">密钥仅在本页内存中使用，刷新或退出后需重新输入。</p><button class="btn btn-primary" type="submit">登录管理后台</button></form></section>
 <div id="dashboard" hidden>
+<details id="poolPanel" class="card">
+  <summary>奖品与预算 <small>欢迎奖池 · 购买奖池</small></summary>
+  <fieldset id="clubControl" hidden>
+    <legend id="controlLabel">全局规则</legend>
+    <div class="admin-toolbar">
+      <label><input type="checkbox" id="legacy_enabled"> 开放历史次数</label>
+      <label><input type="checkbox" id="purchase_first"> 优先使用购买次数</label>
+      <button type="button" class="btn btn-ghost" id="saveControl">保存全局规则</button>
+      <button type="button" class="btn btn-primary" id="pauseClub"></button>
+    </div>
+    <p class="muted">默认先用欢迎次数，再用购买次数，最后用历史次数。不可抽的奖池自动跳过。全局暂停只阻止新抽奖，已预留的奖仍能领取。</p>
+    <div class="actions"><select class="input" id="controlHistory" aria-label="历史全局规则"></select>
+    <button type="button" id="restoreControl" class="btn btn-ghost">恢复全局规则</button></div>
+    <p role="status" id="controlStatus"></p>
+  </fieldset>
+  <div class="admin-toolbar">
+    <select class="input" id="poolChoice" aria-label="选择奖池">
+      <option value="WELCOME">欢迎奖池</option><option value="PURCHASE">购买奖池</option>
+    </select>
+    <button type="button" class="btn btn-ghost" id="reloadPool">读取最新配置</button>
+  </div>
+  <p id="poolStatus" role="status"></p>
+  <form id="poolForm" hidden>
+    <fieldset id="poolEditor">
+      <div class="pool-limit">
+        <label>每日上限 (RM)<input class="input" type="number" id="poolDaily" min=".01" max="1000000" step=".01" required></label>
+        <label>每月上限 (RM)<input class="input" type="number" id="poolMonthly" min=".01" max="1000000" step=".01" required></label>
+        <label><input type="checkbox" id="poolEnabled"> 开放抽奖</label>
+      </div>
+      <div class="pool-limit">
+        <label>开始日（含）<input type="date" class="input" id="poolStart"></label>
+        <label>结束日（含）<input type="date" class="input" id="poolEnd"></label>
+        <label>单奖上限 RM<input id="poolMax" class="input" type="number" min=".01" step=".01" max="1000000" required></label>
+      </div>
+      <p class="muted">活动按马来西亚日期开放，留空不限。生效延迟填 0 表示领券即生效，填 1 表示次日零时生效。有效天数从生效时间起算。</p>
+      <p id="poolRules" class="muted"></p>
+      <div id="poolItems"></div>
+      <button type="button" class="btn btn-ghost" id="poolAdd">＋ 添加面额</button>
+      <p id="poolEstimate" aria-live="polite"></p>
+      <p class="muted">启用项权重合计须为 100。预算按马来西亚时间统计，含待领取的预留面值。库存或预算不足的奖项退出抽选，其余按权重重新分配。没有可抽奖项时暂停抽奖，保留次数。</p>
+      <p class="muted">库存上限留空不限，填 0 停发。调整库存独立保存。发布和恢复均沿用最新库存上限及已占用的库存、预算。已发券和已锁定的体验奖不变。</p>
+      <button type="submit" class="btn btn-primary">发布此奖池配置</button>
+      <h3>恢复奖池配置</h3>
+      <div class="actions"><select id="poolHistory" class="input" aria-label="奖池历史版本"></select>
+      <button class="btn btn-ghost" type="button" id="restorePool">恢复为新版本</button></div>
+    </fieldset>
+  </form>
+</details>
 <section id="testOtpPanel" class="card" hidden>
   <h2>内部测试验证码</h2>
   <p class="muted">仅限 Staging 白名单。核对测试员身份和申请编号后再提供验证码，系统不会发送短信。</p>

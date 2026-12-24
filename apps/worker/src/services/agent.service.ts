@@ -52,7 +52,7 @@ export async function previewCouponForAgent(db: D1Database, rawCode: string) {
       `SELECT c.*, u.display_name, u.phone_e164, u.telegram_username, u.referred_by_user_id
        FROM coupons c
        JOIN users u ON u.id = c.user_id
-       WHERE c.code = ?`
+       WHERE c.code = ? AND c.prize_id IN (SELECT id FROM wheel_prizes WHERE pool='LEGACY')`
     )
     .bind(code)
     .first<
@@ -148,7 +148,7 @@ export async function redeemCouponAndAccrueCommission(
   const existing = await lookup();
   if (existing) return replay(existing);
 
-  const coupon = await env.DB.prepare('SELECT * FROM coupons WHERE code = ?')
+  const coupon = await env.DB.prepare("SELECT * FROM coupons WHERE code = ? AND prize_id IN (SELECT id FROM wheel_prizes WHERE pool='LEGACY')")
     .bind(code)
     .first<CouponRow>();
   if (!coupon) {

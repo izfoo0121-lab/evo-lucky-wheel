@@ -5,7 +5,7 @@ import { spinWheelAuthenticated, guestTrialSpin, claimGuestSpinIfPresent, reclai
 
 function setup() {
   const context = createD1Shim();
-  context.sqlite.exec("UPDATE users SET spin_tickets = 5; UPDATE wheel_prizes SET weight = CASE WHEN code = 'OFF5' THEN 1 ELSE 0 END");
+  context.sqlite.exec("UPDATE users SET spin_tickets = 5, purchase_tickets = 5; UPDATE wheel_prizes SET weight = CASE WHEN code IN ('CLUB_0_0','CLUB_1_0') THEN 1 ELSE 0 END");
   return { ...context, env: createTestEnv(context.db) };
 }
 
@@ -24,7 +24,7 @@ test('concurrent same-key spins produce one reward, debit and stock use; replay 
 test('no eligible prize never consumes a ticket', async () => {
   const { env, sqlite } = setup();
   try {
-    sqlite.exec('UPDATE wheel_prizes SET is_active = 0');
+    sqlite.exec('UPDATE wheel_prizes SET club_active = 0');
     await assert.rejects(spinWheelAuthenticated(env,'user_demo_ref','empty'), /No active prizes/);
     assert.equal(sqlite.prepare('SELECT spin_tickets FROM users').get()!.spin_tickets,5);
   } finally { sqlite.close(); }
@@ -46,7 +46,7 @@ test('reward insertion failure rolls back ticket, inventory and spin; retry succ
 test('different-key concurrent spins cannot oversell final unit', async () => {
   const { env, sqlite } = setup();
   try {
-    sqlite.exec("UPDATE wheel_prizes SET stock_total=1 WHERE code='OFF5'");
+    sqlite.exec("UPDATE wheel_prizes SET stock_total=1 WHERE code='CLUB_1_0'");
     const results=await Promise.allSettled(['a','b'].map(key=>spinWheelAuthenticated(env,'user_demo_ref',key)));
     assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
     assert.equal(sqlite.prepare('SELECT spin_tickets FROM users').get()!.spin_tickets,4);
@@ -100,7 +100,7 @@ test('concurrent hold expiry releases stock once and permits a fresh trial', asy
 test('one remaining ticket still permits concurrent replay without a second debit', async () => {
   const { env, sqlite } = setup();
   try {
-    sqlite.exec('UPDATE users SET spin_tickets=1');
+    sqlite.exec('UPDATE users SET spin_tickets=1,purchase_tickets=1');
     const results = await Promise.all(Array.from({length: 6}, () => spinWheelAuthenticated(env, 'user_demo_ref', 'last-ticket')));
     assert.equal(new Set(results.map(r => r.reward.spinId)).size, 1);
     assert.equal(sqlite.prepare('SELECT spin_tickets FROM users').get()!.spin_tickets, 0);
@@ -111,7 +111,7 @@ test('one remaining ticket still permits concurrent replay without a second debi
 test('ticket bonus reward is issued exactly once with concurrent replay', async () => {
   const { env, sqlite } = setup();
   try {
-    sqlite.exec("UPDATE users SET spin_tickets=1; UPDATE wheel_prizes SET prize_type='TICKET_BONUS', ticket_bonus=3 WHERE code='OFF5'");
+    sqlite.exec("UPDATE users SET spin_tickets=1,purchase_tickets=1; UPDATE wheel_prizes SET prize_type='TICKET_BONUS', ticket_bonus=3 WHERE code='CLUB_1_0'");
     const [a,b] = await Promise.all([spinWheelAuthenticated(env,'user_demo_ref','bonus'),spinWheelAuthenticated(env,'user_demo_ref','bonus')]);
     assert.equal(a.reward.spinId,b.reward.spinId);
     assert.equal(sqlite.prepare('SELECT spin_tickets FROM users').get()!.spin_tickets,3);

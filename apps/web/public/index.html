@@ -14,6 +14,7 @@
       <button id="authActionBtn" class="btn btn-ghost" disabled>Daftar / Log masuk</button>
     </header>
     <div class="language-row">
+      <button id="voucherOpen" type="button" class="btn btn-ghost hidden">Baucar saya</button>
       <select id="language" aria-label="Bahasa">
         <option value="ms" lang="ms">Bahasa Melayu</option>
         <option value="zh" lang="zh-CN">简体中文</option>
@@ -25,11 +26,25 @@
     <div id="pageStatus" class="card" role="status" aria-live="polite">Memuatkan aktiviti…</div>
     <button id="retryInitBtn" class="btn btn-ghost btn-block hidden">Muat semula</button>
     <main>
+      <section id="voucherPanel" class="hidden" aria-labelledby="voucherTitle" tabindex="-1">
+        <div class="card">
+          <h1 id="voucherTitle">Baucar saya</h1>
+          <div class="voucher-actions">
+            <button id="voucherBack" class="btn btn-ghost">Kembali ke putaran</button>
+            <button id="voucherRefresh" class="btn btn-ghost">Kemas kini baucar</button>
+          </div>
+          <p class="muted">Waktu Malaysia · Paparan sahaja. Penebusan belum dibuka.</p>
+          <div id="voucherStatus" role="status"></div>
+        </div>
+        <div id="voucherList"></div>
+        <button id="voucherMore" class="btn btn-ghost btn-block" hidden>Muatkan lagi</button>
+      </section>
       <section id="memberPanel" class="card hidden" aria-labelledby="memberTitle">
         <h2 id="memberTitle">Kod ahli EVO saya</h2>
         <p>Tunjukkan kod ini kepada jurujual selepas pembelian. <strong id="memberCode" class="member-code"></strong></p>
         <p class="muted">Semak digit terakhir nombor telefon anda bersama jurujual. Selepas jurujual menambah putaran, tekan “Kemas kini putaran”. Kod ahli bukan kata laluan.</p>
         <p>Baki putaran: <strong id="memberTickets">0</strong></p>
+        <p id="ticketSources" class="muted"></p>
         <button id="recoverGuestBtn" class="btn btn-primary btn-block hidden" type="button">Tuntut hadiah tanpa pengesahan semula</button>
         <button id="refreshAccountBtn" class="btn btn-ghost btn-block" type="button">Kemas kini putaran</button>
       </section>
@@ -48,6 +63,7 @@
         <div class="card">
           <div class="row wheel-heading"><h1 id="wheelTitle">Putar dan menang!</h1><span id="ticketBadge" class="pill">Baki putaran: <strong id="ticketCount">—</strong></span></div>
           <p class="muted">Setiap ahli hanya boleh menuntut hasil putaran percubaan sekali. Sahkan nombor telefon dalam masa 30 minit selepas putaran untuk menuntut hadiah. Telegram tidak diperlukan.</p>
+          <p id="poolName" class="pill"></p>
           <div class="wheel-stage"><div class="wheel-pointer"></div><canvas id="wheelCanvas" width="580" height="580" role="img" aria-label="Roda bertuah. Keputusan akan dipaparkan di bawah."></canvas></div>
           <button id="spinBtn" class="btn btn-primary btn-block" disabled>Putar sekarang</button>
           <p id="drawResult" role="status" aria-live="polite"></p>

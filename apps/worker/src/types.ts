@@ -39,6 +39,8 @@ export interface UserRow {
   referral_code: string;
   referred_by_user_id: string | null;
   attribution_source: string | null;
+  intro_available: number;
+  purchase_tickets: number;
   spin_tickets: number;
   pending_guest_id?: string | null;
   tg_channel_verified: number;
@@ -57,6 +59,8 @@ export interface WalletRow {
 }
 
 export interface WheelPrizeRow {
+  delay_days: number;
+  pool: 'LEGACY' | 'WELCOME' | 'PURCHASE';
   id: string;
   code: string;
   title: string;

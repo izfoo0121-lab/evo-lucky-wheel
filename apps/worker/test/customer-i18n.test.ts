@@ -27,3 +27,28 @@ test('H5 and Mini App customer copy includes both Chinese and English translatio
     assert.notEqual(translate(label, 'en'), label);
   }
 });
+
+test('voucher states, dates, sources and wheel labels are available in all three languages', () => {
+  for (const key of ['Baucar saya','Aktif','Belum bermula','Luput','Dibatalkan','Telah digunakan',
+    'Baucar terdahulu','Hadiah alu-aluan','Hadiah pembelian','Bermula','Diterima','Tamat tempoh',
+    'Memuatkan baucar…','Belum ada baucar.','Roda alu-aluan','Roda pembelian']) {
+    assert.equal(translate(key,'ms'),key);
+    assert.match(translate(key,'zh'),/[一-龥]/);
+    assert.notEqual(translate(key,'en'),key);
+  }
+});
+
+test('legacy money keeps the original marker and never guesses RM for unknown amounts',async () => {
+  const module = await read('js/vouchers.js');
+  const {legacyMoney} = await import('data:text/javascript;base64,'+Buffer.from(module).toString('base64'));
+  for (const lang of ['ms','en','zh']) {
+    const text = (s:string)=>translate(s,lang);
+    assert.equal(legacyMoney(2000,'$5 Instant Discount',text),'$ 20.00');
+    assert.equal(legacyMoney(2000,'RM2',text),'RM 20.00');
+    assert.equal(legacyMoney(500,'Ujian',text),'5.00 · '+text('Mata wang tidak dinyatakan'));
+    assert.doesNotMatch(legacyMoney(500,'Ujian',text),/RM/);
+    for(const key of ['Roda terdahulu','Belanja minimum','Mata wang tidak dinyatakan','Syarat asal']) {
+      if(lang!=='ms') assert.notEqual(text(key),key);
+    }
+  }
+});

@@ -25,3 +25,16 @@ p { line-height: 1.65; overflow-wrap: anywhere; }
 .language-row { display: flex; justify-content: flex-end; margin: 8px 0 12px; }
 #language { color-scheme: dark; color: #f8fafc; background: #19233d; border: 1px solid #475569; border-radius: 12px; font: inherit; font-size: 16px; min-height: 44px; padding: 6px 12px; }
 #language:focus-visible { outline: 2px solid #fbbf24; outline-offset: 3px; }
+
+#voucherOpen { margin-right:auto; color:#ffcd61; border-color:#91702b }
+#voucherPanel h1 { margin:0 0 16px; font-size:24px }
+.voucher-actions { display:flex; gap:8px; flex-wrap:wrap }
+.voucher-actions button { flex:1; font-size:14px }
+.voucher { background:linear-gradient(110deg,#1b2944,#132034); border:1px solid #415377;
+  border-left:5px solid #ffbd35; border-radius:18px; margin-bottom:14px; padding:18px }
+.voucher strong { float:right; background:#113e3b; color:#6ee7bf; font-size:13px; border-radius:16px; padding:5px 12px }
+.voucher:not(.ISSUED) strong { background:#35415c; color:#e0e7ff }
+.voucher:not(.ISSUED) { border-left-color:#7e92bb }
+.voucher h2 { overflow-wrap:anywhere; clear:both; padding:8px 0 12px; margin:0 0 12px; font-size:32px; color:#ffcd61; border-bottom:1px dashed #53617b }
+.voucher p,.voucher small { color:#cad5eb; margin:2px 0; font-size:14px }
+#voucherMore[hidden] { display:none }

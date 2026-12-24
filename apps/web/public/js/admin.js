@@ -1,3 +1,4 @@
+import { setupPoolEditor } from './admin-pools.js';
 import { apiRequest, formatDateTime } from './api.js';
 const $ = (id) => document.getElementById(id);
 let adminKey = '';
@@ -67,7 +68,10 @@ $('testOtpForm').addEventListener('submit', event => {
     testOtpTimer = setTimeout(clearTestOtp, Math.min(30000, Math.max(0, result.expiresAt * 1000 - Date.now())));
   });
 });
+const resetPoolEditor = setupPoolEditor((path, options) =>
+  apiRequest(path, { ...options, headers: { 'X-Admin-Key': adminKey } }), logout);
 function logout() {
+  resetPoolEditor();
   clearTestOtp();
   $('testOtpForm').reset();
   $('testOtpPanel').hidden = true;

@@ -1,3 +1,4 @@
+import { wheelPreview } from './d1-test-utils.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { app } from '../src/index.ts';
@@ -18,7 +19,7 @@ test('customer draw and phone signup completes salesman acquisition without rede
   const owner = { 'X-Admin-Key': env.ADMIN_API_KEY! };
   const salesman = await request('/api/admin/salesmen', { name: 'Signup test', code: 'SIGNUP_TEST' }, owner);
   assert.equal(salesman.status, 201);
-  const spin = await request('/api/wheel/guest-spin', { guestFingerprint: 'customer-signup-e2e' });
+  const spin = await request('/api/wheel/guest-spin', { preview:await wheelPreview(env), guestFingerprint: 'customer-signup-e2e' });
   assert.equal(spin.status, 200);
   const phone = '+14155550931';
   const sent = await request('/api/auth/otp/send', { phone, salesCode: 'SIGNUP_TEST', turnstileToken: 'mock-pass' });
