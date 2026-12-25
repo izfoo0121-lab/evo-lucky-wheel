@@ -3,6 +3,9 @@ Evo lucky
 
 ## Worker + Pages MVP
 
+See the [EVO Club acceptance checklist](docs/mvp-acceptance.md) for the current
+H5, Telegram, voucher and offline sales flows.
+
 The original `index.html` and `evo lucky draw2.html` remain unchanged at the
 repository root. They retain their existing Google Apps Script integrations.
 
@@ -20,7 +23,9 @@ npm.cmd run dev
 
 Local URLs:
 - New H5: http://127.0.0.1:8788/
-- Agent console: http://127.0.0.1:8788/agent
+- Salesman console: http://127.0.0.1:8788/salesman
+- Owner console: http://127.0.0.1:8788/admin
+- Legacy Agent console: http://127.0.0.1:8788/agent
 - Original page copy: http://127.0.0.1:8788/legacy/
 - Second original page copy: http://127.0.0.1:8788/legacy/evo%20lucky%20draw2.html
 

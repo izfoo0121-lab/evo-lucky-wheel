@@ -3,6 +3,7 @@ import test from 'node:test';
 import { app } from '../src/index.ts';
 import { signJwt } from '../src/lib/crypto.ts';
 import { createD1Shim, createTestEnv } from './d1-test-utils.ts';
+import { createSalesmanFlow } from '../../web/public/js/salesman-flow.js';
 
 const password='correct-test-password';
 function setup(t:any) {
@@ -13,6 +14,38 @@ function setup(t:any) {
  const body={memberCode:'MEMBER01',saleReference:'INV-001',purchaseQuantity:3};
  return {sqlite,env,req,add,body};
 }
+test('seller recovers a committed grant after the first receipt reported another invoice',async t=>{
+ const s=setup(t);
+ const seller=await s.add('ALICE',1,1);
+ const keys:string[]=[];
+ const flow=createSalesmanFlow({key:()=>'fixture-request-'+keys.length,api:async(path:string,options:any)=>{
+   const key=options.headers?.['Idempotency-Key'];
+   const result=await s.req(path.slice(4),options.method,options.body,options.token,key);
+   assert.equal(result.status,200);
+   const data:any=await result.json();
+   if(path.endsWith('/grants')){
+     keys.push(key);
+     if(keys.length===1) return {...data,grant:{...data.grant,saleReference:'INV-OTHER'}};
+   }
+   return data;
+ }});
+ await flow.login('ALICE',password);
+ await assert.rejects(flow.grant(s.body),/回执/);
+ assert.equal(flow.state.receipt,null);
+ assert.throws(()=>flow.newPurchase(),/尚未确认/);
+ const saved=s.sqlite.prepare('SELECT id FROM ticket_grants').all();
+ assert.equal(saved.length,1);
+ const confirmed=await flow.grant({...s.body,saleReference:'MUST-NOT-REPLACE'});
+ assert.equal(confirmed.replayed,true);
+ assert.deepEqual(keys,['fixture-request-0','fixture-request-0']);
+ assert.equal(flow.state.receipt.id,saved[0]!.id);
+ assert.equal(flow.state.receipt.salesmanId,seller.id);
+ assert.equal(flow.state.receipt.saleReference,s.body.saleReference);
+ assert.equal(flow.state.pending,null);
+ assert.deepEqual(s.sqlite.prepare('SELECT id FROM ticket_grants').all(),saved);
+ assert.equal(s.sqlite.prepare("SELECT spin_tickets FROM users WHERE id='customer'").get()!.spin_tickets,1);
+ assert.equal(s.sqlite.prepare('SELECT count(*) n FROM salesman_acquisitions').get()!.n,0);
+});
 test('grants are atomic, masked, replay scoped and do not affect acquisitions',async t=>{
  const s=setup(t),a=await s.add(),b=await s.add('BOB');
  const responses=await Promise.all([s.req('/salesman/grants','POST',s.body,a.token,'request-001'),s.req('/salesman/grants','POST',s.body,a.token,'request-001')]);assert.deepEqual(responses.map(r=>r.status),[200,200]);

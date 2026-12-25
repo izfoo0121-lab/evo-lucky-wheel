@@ -208,6 +208,7 @@ export function createVouchers({ renderQrSvg, api, ui, getToken, errorText }) {
       const amount = legacy ? legacyMoney(item.discount_cents,item.legacyTitle,ui.text)
         : 'RM ' + (item.discount_cents / 100).toFixed(2);
       line('h2',item.discount_bps ? (item.discount_bps / 100) + '%' : amount);
+      if (!legacy && typeof item.label === 'string' && item.label) line('p',item.label);
       if (legacy) {
         if (item.legacyTitle) line('p',item.legacyTitle);
         if (item.min_spend_cents > 0) {

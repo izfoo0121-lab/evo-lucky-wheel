@@ -1,4 +1,4 @@
-import type { Pool } from './club-pools.ts';
+import { fixedLabel, type Pool } from './club-pools.ts';
 import { normalizeSalesCode } from './salesman.service.ts';
 import { AppError } from '../db/helpers.ts';
 import { nowSeconds, randomCode, randomId, secureRandomInt } from '../lib/crypto.ts';
@@ -11,6 +11,7 @@ export interface ClaimedRewardSummary {
     id: string;
     code: string;
     title: string;
+    label?: string;
     prizeType: WheelPrizeRow['prize_type'];
     ticketBonus: number;
     pool: WheelPrizeRow['pool'];
@@ -163,7 +164,8 @@ async function prepareRewardForSpin(
 }
 
 function prizeSummary(prize: WheelPrizeRow): ClaimedRewardSummary['prize'] {
-  return { pool: prize.pool, discountCents: prize.discount_cents, discountBps: prize.discount_bps, id: prize.id, code: prize.code, title: prize.title,
+  const label = prize.pool !== 'LEGACY' && fixedLabel(prize.title, prize.discount_cents);
+  return { ...(label ? {label} : {}), pool: prize.pool, discountCents: prize.discount_cents, discountBps: prize.discount_bps, id: prize.id, code: prize.code, title: prize.title,
     prizeType: prize.prize_type, ticketBonus: prize.ticket_bonus };
 }
 
@@ -206,6 +208,23 @@ async function ticketState(db: D1Database, userId: string) {
   };
 }
 
+export async function readGuestGate(db: D1Database) {
+  const row = await db.prepare('SELECT revision, paused FROM guest_trial_gate WHERE id=1')
+    .first<{revision:number; paused:number}>();
+  return { guestRevision: row?.revision ?? null, guestPaused: row?.paused !== 0 };
+}
+
+async function checkGuestGate(db: D1Database, expected?: number) {
+  const gate = await readGuestGate(db);
+  if (gate.guestPaused || !gate.guestRevision) {
+    throw new AppError(503, 'GUEST_TRIAL_PAUSED', 'New guest trials are temporarily paused');
+  }
+  if (expected !== undefined && gate.guestRevision !== expected) {
+    throw new AppError(409, 'WHEEL_CHANGED', 'Refresh wheel before drawing');
+  }
+  return gate.guestRevision;
+}
+
 /**
  * Guest trial spin ("先试玩转盘，领奖再验证"):
  * Atomically reserves prize stock for 30 minutes until the guest completes phone verification.
@@ -215,6 +234,11 @@ export async function guestTrialSpin(
   input: {
     preview?: string;
     guestFingerprint: string;
+    previousClaimToken?: string;
+    // Internal service callers may take a fresh snapshot. The HTTP v2 route
+    // requires the displayed revision, and v1 callers can only read an old hold.
+    guestRevision?: number;
+    existingOnly?: boolean;
     salesCode?: string;
     refCode?: string;
     utmSource?: string;
@@ -233,6 +257,21 @@ export async function guestTrialSpin(
     }
   }
 
+  // An H5 retry may precede a delayed verification batch. Only EXPIRED is
+  // irreversible: the original OTP can no longer reserve or deliver this hold.
+  // Check before both existing-result reads and new admissions. Do not extend
+  // the restriction to other trials sharing a browser fingerprint.
+  const previous = input.previousClaimToken;
+  if (previous !== undefined) {
+    const token = typeof previous === 'string' ? previous.trim() : '';
+    if (token) await reclaimExpiredGuestHolds(env.DB);
+    const closed = token && await env.DB.prepare(`SELECT 1 FROM guest_spin_claims g
+      WHERE g.claim_token = ? AND g.status = 'EXPIRED'
+        AND NOT EXISTS (SELECT 1 FROM users WHERE pending_guest_id = g.id)`)
+      .bind(token).first();
+    if (!closed) throw new AppError(409, 'GUEST_STATUS_CHANGED', 'Check the previous trial before trying again');
+  }
+
   const readExisting = async () => {
     const existing = await env.DB.prepare(`SELECT g.claim_token, g.status, g.expires_at, p.*,
       (SELECT code FROM salesmen WHERE id = g.salesman_id) AS sales_code
@@ -249,11 +288,15 @@ export async function guestTrialSpin(
   };
   const existing = await readExisting();
   if (existing) return existing;
+  if (input.existingOnly) {
+    throw new AppError(409, 'GUEST_CLIENT_UPDATE_REQUIRED', 'Open the latest EVO Club to start a new trial');
+  }
+  const gateRevision = await checkGuestGate(env.DB, input.guestRevision);
   // Only persist a real seller, including a disabled one whose attribution cannot be transferred.
   const seller = input.salesCode ? await env.DB.prepare('SELECT id, code FROM salesmen WHERE code = ?')
     .bind(normalizeSalesCode(input.salesCode)).first<{ id: string; code: string }>() : null;
   const salesCode = seller?.code ?? null;
-  await reclaimExpiredGuestHolds(env.DB);
+  if (previous === undefined) await reclaimExpiredGuestHolds(env.DB);
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const options = await listActivePrizes(env.DB);
@@ -265,14 +308,16 @@ export async function guestTrialSpin(
       const expiresAt = now + 1800;
       const results = await env.DB.batch([
         env.DB.prepare(`INSERT INTO guest_spin_claims
-          (id, claim_token, guest_fingerprint, prize_id, referrer_code, utm_source, status, expires_at, created_at, salesman_id)
-          SELECT ?, ?, ?, id, ?, ?, 'PENDING_AUTH', ?, ?, ?
+          (id, claim_token, guest_fingerprint, prize_id, referrer_code, utm_source, status, expires_at, created_at, salesman_id, gate_revision)
+          SELECT ?, ?, ?, id, ?, ?, 'PENDING_AUTH', ?, ?, ?, ?
           FROM club_eligible WHERE id = ? AND pool = 'WELCOME'
+            AND EXISTS (SELECT 1 FROM guest_trial_gate WHERE id=1 AND paused=0 AND revision=?)
             AND EXISTS (SELECT 1 FROM club_preview WHERE pool='WELCOME' AND preview=?)
             AND NOT EXISTS (SELECT 1 FROM guest_spin_claims WHERE guest_fingerprint = ?
               AND (status = 'CLAIMED' OR (status = 'PENDING_AUTH' AND expires_at > ?)))`)
           .bind(claimId, claimToken, fp, input.refCode?.trim().toUpperCase() || null,
-            input.utmSource || null, expiresAt, now, seller?.id ?? null, candidate.id, options[0]!.preview, fp, now),
+            input.utmSource || null, expiresAt, now, seller?.id ?? null, gateRevision, candidate.id,
+            gateRevision, options[0]!.preview, fp, now),
         env.DB.prepare(`UPDATE wheel_prizes SET stock_reserved = stock_reserved + 1
           WHERE id = ? AND EXISTS (SELECT 1 FROM guest_spin_claims WHERE id = ?)`)
           .bind(candidate.id, claimId),
@@ -287,6 +332,9 @@ export async function guestTrialSpin(
     }
     const replay = await readExisting();
     if (replay) return replay;
+    // No insert: a pause, even a complete pause/resume cycle, invalidates
+    // the old preview. Never silently upgrade the revision on a retry.
+    await checkGuestGate(env.DB, gateRevision);
   }
   throw new AppError(503, 'STOCK_CONTENTION', 'Please retry spin');
 }
@@ -347,7 +395,8 @@ export async function spinWheelAuthenticated(
   env: Env,
   userId: string,
   idempotencyKey: string,
-  preview?: string
+  preview?: string,
+  purchaseTelegramId?: string
 ): Promise<{ reward: ClaimedRewardSummary } & Awaited<ReturnType<typeof ticketState>>> {
   const db = env.DB;
   const replay = async () => {
@@ -357,17 +406,21 @@ export async function spinWheelAuthenticated(
   const existing = await replay();
   if (existing) return existing;
   await reclaimExpiredGuestHolds(db);
+  // Recheck the verified binding at admission if it changes while we prepare a draw.
+  const entryGate = "(? IS NULL OR (telegram_id=? AND status='ACTIVE' AND phone_e164 IS NOT NULL))";
+  const entryId = purchaseTelegramId ?? null;
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const account = await db.prepare(`SELECT intro_available,purchase_tickets,spin_tickets,pending_guest_id
-        FROM users WHERE id=?`).bind(userId).first<TicketAccount>();
+        FROM users WHERE id=? AND ${entryGate}`).bind(userId,entryId,entryId).first<TicketAccount>();
+      if (purchaseTelegramId && !account) throw new AppError(401, 'INVALID_TOKEN', 'Telegram membership changed');
       if (account?.pending_guest_id) throw new AppError(409, 'GUEST_REWARD_PENDING', 'Claim pending reward first');
       if (!account?.spin_tickets) throw new AppError(400, 'NO_SPIN_TICKETS', 'No spin tickets');
 
-      // Welcome takes priority while available. Never spend a different entitlement
-      // when the selected pool is exhausted between selection and admission.
+      // A signed purchase entry changes the order only, never eligibility or preview checks.
       const policy=await db.prepare('SELECT * FROM club_policy').first<{purchase_first:number;revision:number}>();
-      const order:WheelPrizeRow['pool'][] = policy?.purchase_first ? ['PURCHASE','WELCOME','LEGACY'] : ['WELCOME','PURCHASE','LEGACY'];
+      const order:WheelPrizeRow['pool'][] = purchaseTelegramId || policy?.purchase_first
+        ? ['PURCHASE','WELCOME','LEGACY'] : ['WELCOME','PURCHASE','LEGACY'];
       const credits = {WELCOME:account.intro_available, PURCHASE:account.purchase_tickets,
         LEGACY:account.spin_tickets-account.intro_available-account.purchase_tickets};
       let options:DisplayPrize[]=[];
@@ -389,8 +442,10 @@ export async function spinWheelAuthenticated(
           AND EXISTS (SELECT 1 FROM club_preview WHERE pool=? AND preview=?)
           AND (SELECT revision FROM club_policy)=?
           AND EXISTS (SELECT 1 FROM users WHERE id=? AND pending_guest_id IS NULL
+            AND ${entryGate}
             AND spin_tickets=? AND intro_available=? AND purchase_tickets=?)`)
           .bind(spinId,userId,idempotencyKey,now,prize.id,pool,pool,options[0]!.preview,policy!.revision,userId,
+            entryId,entryId,
             account.spin_tickets,account.intro_available,account.purchase_tickets),
         db.prepare(`UPDATE users SET spin_tickets=spin_tickets-1,
           intro_available=intro_available-?, purchase_tickets=purchase_tickets-?, updated_at=?
@@ -420,7 +475,7 @@ export async function spinWheelAuthenticated(
 
 export async function listUserCoupons(db: D1Database, userId: string, cursor: string | null = null) {
   // The list never contains permanent or temporary credentials.
-  const result = await db.prepare(`SELECT c.id, c.discount_cents, c.discount_bps, c.created_at,
+  const result = await db.prepare(`SELECT c.id, c.title, c.discount_cents, c.discount_bps, c.created_at,
     c.expires_at, c.status, p.pool, c.min_spend_cents,
     t.min_units AS minUnits,t.stackable,(SELECT enabled FROM voucher_settings WHERE id=1) AS codesEnabled, COALESCE(c.starts_at,c.created_at) AS startsAt,
     CASE WHEN p.pool='LEGACY' THEN c.title END AS legacyTitle,
@@ -430,13 +485,15 @@ export async function listUserCoupons(db: D1Database, userId: string, cursor: st
     WHERE c.user_id=? AND (? IS NULL OR (c.created_at,c.id) <
       (SELECT created_at,id FROM coupons WHERE user_id=? AND id=?))
     ORDER BY c.created_at DESC,c.id DESC LIMIT 31`)
-    .bind(userId,cursor,userId,cursor).all<Pick<CouponRow,'id'|'discount_cents'|'discount_bps'|'created_at'|
+    .bind(userId,cursor,userId,cursor).all<Pick<CouponRow,'id'|'title'|'discount_cents'|'discount_bps'|'created_at'|
       'expires_at'|'status'|'min_spend_cents'> & {pool:WheelPrizeRow['pool']; startsAt:number; legacyTitle:string|null; legacyTerms:string|null; minUnits:number|null;stackable:number|null;codesEnabled:number}>();
   const now = nowSeconds();
   const coupons = result.results.slice(0,30).map(row => {
     const status = row.status !== 'ISSUED' ? row.status :
       row.expires_at <= now ? 'EXPIRED' : now < row.startsAt ? 'UPCOMING' : 'ISSUED';
-    return { ...row, status };
+    const {title,...fields} = row;
+    const label = row.pool !== 'LEGACY' && fixedLabel(title, row.discount_cents);
+    return { ...fields, ...(label ? {label} : {}), status };
   });
   return { coupons, nextCursor: result.results.length > 30 ? coupons[29]!.id : null, hasMore: result.results.length > 30, now };
 }

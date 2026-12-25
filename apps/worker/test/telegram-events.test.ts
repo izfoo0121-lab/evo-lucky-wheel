@@ -25,6 +25,9 @@ async function setup(t: TestContext, beforeMigration?: string) {
   await updateAccess(env, salesman.id, { password: crypto.randomUUID(), dailyLimit: 10, totalLimit: 10 });
   const bind = () => bindTelegramToUser(env, member, { mockUserId: chat });
   const clock = Math.floor(Date.now()/1000);
+  // Issuance uses Date.now(), while voucher eligibility uses SQLite's unixepoch().
+  // Keep both on the same second even when a test spans a real clock tick.
+  t.mock.method(Date, 'now', () => clock * 1000);
   sqlite.function('unixepoch',()=>clock);
   const subscribe = (enabled = true, update = 1, offset = 100) => setTelegramAlerts(db, chat, enabled, update, clock+offset);
   const enable = async () => {

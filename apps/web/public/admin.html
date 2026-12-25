@@ -11,6 +11,15 @@
 <div class="admin-toolbar" id="overview"><div class="stat-box"><div id="totalVerified" class="stat-val">0</div><div class="stat-label">累计有效注册</div></div><div class="stat-box"><div id="salesCount" class="stat-val">0</div><div class="stat-label">销售员人数</div></div><button id="refreshBtn" class="btn btn-ghost">刷新数据</button><button id="logoutBtn" class="btn btn-ghost">退出</button></div>
 <details id="poolPanel" class="card">
   <summary>奖品与预算 <small>欢迎奖池 · 购买奖池</small></summary>
+  <fieldset id="guestGate" hidden>
+    <legend>新游客试玩 · 更新与回滚</legend>
+    <p class="muted">仅暂停新建游客试玩，已有奖品仍可按原条件领取，会员抽奖不受此开关影响。恢复试玩前请确认版本兼容。全局暂停和奖池规则仍然生效。</p>
+    <div class="admin-toolbar">
+      <button type="button" class="btn btn-ghost" id="readGuestGate">查询试玩开关</button>
+      <button type="button" class="btn btn-primary" id="toggleGuestGate" disabled>切换试玩开关</button>
+    </div>
+    <p role="status" id="guestGateStatus"></p>
+  </fieldset>
   <fieldset id="voucherSettings" hidden>
     <legend>优惠券动态码</legend>
     <p class="muted">暂停出码将同时停止核销。此开关独立于抽奖暂停，修改设置会使已生成的动态码失效。</p>
@@ -55,6 +64,7 @@
       </div>
       <p class="muted">活动按马来西亚日期开放，留空不限。生效延迟填 0 表示领券即生效，填 1 表示次日零时生效。有效天数从生效时间起算。</p>
       <p id="poolRules" class="muted"></p>
+      <p class="pool-notice">正式奖池只发固定金额优惠券。自定义名称会在顾客的中奖结果和优惠券上显示，不改变发券面额、预算或使用条件。留空沿用面额显示。名称不要填写金额、折扣比例或额外承诺。</p>
       <p class="muted">每条 EVO 为 10 包。允许叠加仅指普通折扣。使用条件随奖品版本保存，已发优惠券沿用原条款。</p>
       <div id="poolItems"></div>
       <button type="button" class="btn btn-ghost" id="poolAdd">＋ 添加面额</button>
@@ -67,6 +77,24 @@
       <button class="btn btn-ghost" type="button" id="restorePool">恢复为新版本</button></div>
     </fieldset>
   </form>
+</details>
+<details id="draftPanel" class="card" hidden>
+  <summary>其他奖品草稿 <small>仅老板可见 · 不参与抽奖</small></summary>
+  <p class="muted">先记录商品、百分比优惠或其他奖品的构想。保存草稿不会发布到奖池、占用库存或预算，也不会发券、发货或开放兑换。</p>
+  <p class="muted">除名称外均可留空，表示待定。拟定权重仅供讨论，不是实际中奖率。领取方式只作记录。</p>
+  <button id="reloadDrafts" type="button" class="btn btn-ghost">读取最新草稿</button>
+  <form id="draftForm" hidden autocomplete="off">
+    <fieldset id="draftEditor">
+      <div id="draftItems"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="addProduct">＋ 商品</button>
+        <button type="button" class="btn btn-ghost" id="addPercent">＋ 百分比优惠</button>
+        <button type="button" class="btn btn-ghost" id="addOther">＋ 其他奖品</button>
+      </div>
+      <button type="submit" class="btn btn-primary" id="saveDrafts">保存全部草稿</button>
+    </fieldset>
+  </form>
+  <p id="draftStatus" role="status"></p>
 </details>
 <section id="testOtpPanel" class="card" hidden>
   <h2>内部测试验证码</h2>

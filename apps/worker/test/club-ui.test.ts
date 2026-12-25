@@ -216,7 +216,7 @@ for (const mini of [false,true]) {
       const expiresAt=Math.floor(Date.now()/1000)+900;
       return path.endsWith('guest-spin')?{claimToken:'guest',expiresAt,prize:trial}:{expiresAt,salesCode:'EVO01'};
     }};
-    await createCustomerFlow(options).spin('device','EVO01');
+    await createCustomerFlow(options).spin('device','EVO01','preview',1);
     const restored=createCustomerFlow(options);
     await restored.restore();
     const {panel,context}=guestDial([{...trial,id:'other'}, {...trial,preview:'new'}, {...trial,id:'last'}]);
@@ -224,7 +224,7 @@ for (const mini of [false,true]) {
     assert.ok(Math.abs(context.angle-Math.PI)<1e-8);
     assert.equal(panel.receipt,false);
     assert.equal(restored.state.pending.salesCode,'EVO01');
-    assert.deepEqual(calls,['/api/wheel/guest-spin','/api/wheel/guest-status']);
+    assert.deepEqual(calls,['/api/wheel/v2/guest-spin','/api/wheel/v2/guest-status']);
   });
 }
 

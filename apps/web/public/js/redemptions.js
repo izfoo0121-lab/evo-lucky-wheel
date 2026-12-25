@@ -2,9 +2,14 @@ const $=id=>document.getElementById(id);
 const money=cents=>'RM '+(cents/100).toFixed(2);
 const labels={PENDING:'待对账',MATCHED:'已核对',FLAGGED:'异常'};
 
+export function formatClubTime(seconds){
+  return new Date(seconds*1000).toLocaleString('zh-CN',{timeZone:'Asia/Kuala_Lumpur',hour12:false})+' MYT';
+}
+
 export function receiptHistory(request,owner,logout){
   const base=owner?'/api/admin/club-redemptions':'/redemptions';
-  let seq=0,offset=0;
+  const limit=25;
+  let seq=0,offset=0,applied='';
   const note=text=>{$('usesTotal').textContent=text;};
   function failed(error){
     if([401,403].includes(error.status)) return logout();
@@ -15,17 +20,43 @@ export function receiptHistory(request,owner,logout){
     $('usesRows').replaceChildren();
     $('usesPrev').disabled=$('usesNext').disabled=true;
     note('正在核对记录…');
-    const params=new URLSearchParams({invoice:$('usesInvoice').value.trim(),review:$('usesFilter').value,offset:String(start)});
+    const params=new URLSearchParams({invoice:$('usesInvoice').value.trim().toUpperCase(),review:$('usesFilter').value});
     if(owner) params.set('salesmanId',$('usesSeller').value);
+    const filter=params.toString();
+    if(filter!==applied)start=0;
+    const page=async at=>{
+      const data=await request(base+'?'+filter+'&offset='+at);
+      if(!Array.isArray(data?.rows)||!Number.isSafeInteger(data.total)||data.total<0||
+        !Number.isSafeInteger(data.discount)||data.discount<0)throw Error();
+      return data;
+    };
     try{
-      const data=await request(base+'?'+params);
+      let data=await page(start);
       if(generation!==seq)return;
-      if(!Array.isArray(data.rows))throw Error();
+      // Reviewing the only item on a filtered last page can remove that page.
+      // Keep the same filters and allow at most one corrective read.
+      if(start>0&&start>=data.total){
+        start=Math.max(0,Math.floor((data.total-1)/limit)*limit);
+        if(data.total>0)data=await page(start);
+        if(generation!==seq)return;
+      }
+      // Reviewers may have removed yet another page during the corrective read.
+      // Never display an out-of-range page or keep chasing a changing result set.
+      if((start>0 && start>=data.total) || data.rows.length!==Math.min(limit,data.total-start))throw Error();
+      let subtotal=0;
+      for(const row of data.rows){
+        if(!Number.isSafeInteger(row.discount_cents)||row.discount_cents<=0||
+           !Number.isSafeInteger(row.amount_cents)||row.amount_cents<row.discount_cents)throw Error();
+        subtotal+=row.discount_cents;
+      }
+      const unseen=data.total-data.rows.length;
+      if(data.discount-subtotal<unseen || (!unseen && subtotal!==data.discount))throw Error();
+      applied=filter;
       offset=start;
       for(const row of data.rows){
         const tr=document.createElement('tr');
         const cell=text=>{const td=document.createElement('td');td.textContent=text;tr.append(td);return td;};
-        cell(new Date(row.created_at*1000).toLocaleString('zh-CN',{timeZone:'Asia/Kuala_Lumpur',hour12:false})+' · '+row.salesman_code);
+        cell(formatClubTime(row.created_at)+' · '+row.salesman_code);
         cell(row.sale_reference+' / '+row.id);
         cell(row.member_code+' · '+row.purchase_quantity+' 条'+(row.stacked?' · 有普通折扣':''));
         cell([row.amount_cents,row.discount_cents,row.amount_cents-row.discount_cents].map(money).join(' / '));
@@ -47,14 +78,14 @@ export function receiptHistory(request,owner,logout){
         }
         $('usesRows').append(tr);
       }
-      note('共 '+data.total+' 笔 · 抵扣 '+money(data.discount)+' · 第 '+(start/25+1)+' 页');
-      $('usesPrev').disabled=start===0;$('usesNext').disabled=start+25>=data.total;
+      note('共 '+data.total+' 笔 · 抵扣 '+money(data.discount)+' · 第 '+(start/limit+1)+' 页');
+      $('usesPrev').disabled=start===0;$('usesNext').disabled=start+limit>=data.total;
     }catch(e){if(generation===seq)failed(e);}
   }
   $('usesSearch').onsubmit=e=>{e.preventDefault();void load();};
-  $('usesPrev').onclick=()=>load(Math.max(0,offset-25));
-  $('usesNext').onclick=()=>load(offset+25);
-  return {load,clear(){++seq;offset=0;$('usesRows').replaceChildren();$('usesSearch').reset();note('');
+  $('usesPrev').onclick=()=>load(Math.max(0,offset-limit));
+  $('usesNext').onclick=()=>load(offset+limit);
+  return {load,clear(){++seq;offset=0;applied='';$('usesRows').replaceChildren();$('usesSearch').reset();note('');
     if(owner)$('usesSeller').replaceChildren();}};
 }
 
@@ -103,9 +134,17 @@ export function setupCheckout(request,logout){
       const data=await request(base+'lock',{method:'POST',body:{code,memberCode}});
       if(current!==session)return;
       const v=data.lock;
-      if(!/^use_[a-f0-9]{24}$/.test(v?.id)||!v.member_code||!v.phone_tail||!Number.isInteger(v.discount_cents)||
-        v.discount_cents<=0||!Number.isSafeInteger(v.now)||!Number.isSafeInteger(v.expires_at)||
-        !(v.expires_at>v.now && v.expires_at-v.now<=120))throw Error();
+      // The Worker returns two explicit nulls for coupons issued before terms snapshots.
+      const terms=(v?.min_units===null && v.stackable===null) ||
+        (Number.isSafeInteger(v?.min_units)&&v.min_units>=1&&v.min_units<=999&&[0,1].includes(v.stackable));
+      if(!terms||!/^use_[a-f0-9]{24}$/.test(v.id)||typeof v.member_code!=='string'||!v.member_code.trim()||
+        (memberCode!==undefined&&v.member_code!==memberCode.trim().toUpperCase())||
+        typeof v.phone_tail!=='string'||!/^\d{4}$/.test(v.phone_tail)||
+        !Number.isSafeInteger(v.min_spend_cents)||v.min_spend_cents<0||
+        !Number.isSafeInteger(v.discount_cents)||v.discount_cents<=0||
+        !Number.isSafeInteger(v.now)||!Number.isSafeInteger(v.expires_at)||
+        !(v.expires_at>v.now && v.expires_at-v.now<=120))
+        return say('锁券资料不完整或与会员不符，无法确认核销。请核对会员和原单记录。');
       lock=v;deadline=started+(v.expires_at-v.now)*1000;
       $('useDetails').textContent='会员 '+v.member_code+' · 手机尾号 '+v.phone_tail+'\n抵扣 '+money(v.discount_cents)+
         (v.min_units?' · 至少 '+v.min_units+' 条 · '+(v.stackable?'可':'不可')+'叠加普通折扣':' · 旧券，请核实原条款')+
@@ -189,5 +228,6 @@ export function setupCheckout(request,logout){
     }finally{if(current===session){busy=false;render();}}
   };
   window.addEventListener('beforeunload',e=>{if(pending){e.preventDefault();e.returnValue='';}});
-  return {load:history.load,reset(){++session;busy=false;clear();say('');history.clear();}};
+  return {load:history.load,pendingReference:()=>pending?.saleReference,
+    reset(){++session;busy=false;clear();say('');history.clear();}};
 }

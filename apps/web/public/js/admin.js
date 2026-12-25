@@ -1,4 +1,4 @@
-import { receiptHistory } from './redemptions.js';
+import { receiptHistory, formatClubTime } from './redemptions.js?v=2';
 import { setupPoolEditor } from './admin-pools.js';
 import { apiRequest, formatDateTime } from './api.js';
 const $ = (id) => document.getElementById(id);
@@ -7,7 +7,7 @@ let session = 0;
 let selected = null;
 let offset = 0;
 let detailRequest = 0;
-let loginBusy = false;
+let loginButton = null;
 let accessSelected = null, accessSequence = 0, accessSaving = false, grantsSequence = 0, grantOffset = 0;
 const limit = 25;
 function adminErrorText(error) {
@@ -37,14 +37,14 @@ function status(message, error = false) { $('status').textContent = message; $('
 function request(path = '', options = {}) { return apiRequest(`/api/admin/salesmen${path}`, { ...options, headers: { 'X-Admin-Key': adminKey } }); }
 function cell(row, value) { const el = document.createElement('td'); el.textContent = String(value ?? ''); row.append(el); return el; }
 function button(text, handler) { const el = document.createElement('button'); el.type = 'button'; el.className = 'btn btn-ghost'; el.textContent = text; el.addEventListener('click', () => action(el, handler)); return el; }
-async function action(control, handler) {
+async function action(control, handler, release = () => { control.disabled = false; }) {
   const generation = session;
   control.disabled = true;
   try { await handler(); } catch (error) {
     if (generation !== session) return;
     if (error.status === 401 || (error.status === 403 && error.code !== 'STAGING_PHONE_DENIED')) logout();
     status(adminErrorText(error), true);
-  } finally { control.disabled = false; }
+  } finally { release(); }
 }
 let testOtpTimer;
 let lookupVersion = 0;
@@ -72,7 +72,13 @@ $('testOtpForm').addEventListener('submit', event => {
 const resetPoolEditor = setupPoolEditor((path, options) =>
   apiRequest(path, { ...options, headers: { 'X-Admin-Key': adminKey } }), logout);
 const uses=receiptHistory((path,options)=>apiRequest(path,{...options,headers:{'X-Admin-Key':adminKey}}),true,logout);
+function endLogin() {
+  if (loginButton) loginButton.disabled = false;
+  loginButton = null;
+}
 function logout() {
+  endLogin();
+  $('refreshBtn').disabled = false;
   uses.clear();
   resetPoolEditor();
   clearTestOtp();
@@ -137,22 +143,20 @@ async function loadDetails(salesman, nextOffset) {
 }
 $('loginForm').addEventListener('submit', (event) => {
   event.preventDefault();
-  if (loginBusy) return;
-  loginBusy = true;
-  session++;
-  action(event.submitter, async () => {
-    const generation = session;
+  if (loginButton) return;
+  const generation = ++session;
+  loginButton = event.submitter ?? $('loginForm').querySelector('button[type="submit"]');
+  action(loginButton, async () => {
     adminKey = $('adminKey').value.trim(); $('adminKey').value = '';
     try { await loadSales(); } catch (error) { if (generation === session) adminKey = ''; throw error; }
-    finally { loginBusy = false; }
     if (generation !== session) return;
     $('loginPanel').hidden = true; $('dashboard').hidden = false;
-  const config = await apiRequest('/api/auth/config').catch(() => null);
-  if (generation !== session) return;
-  $('testOtpPanel').hidden = !(config?.appEnv === 'staging' && config.smsProvider === 'staging_owner');
-  void uses.load();
-  await loadGrants(0);
-  });
+    const config = await apiRequest('/api/auth/config').catch(() => null);
+    if (generation !== session) return;
+    $('testOtpPanel').hidden = !(config?.appEnv === 'staging' && config.smsProvider === 'staging_owner');
+    void uses.load();
+    await loadGrants(0);
+  }, () => { if (generation === session) endLogin(); });
 });
 $('createForm').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -165,7 +169,13 @@ $('createForm').addEventListener('submit', (event) => {
     $('createForm').reset(); await loadSales();
   });
 });
-$('refreshBtn').addEventListener('click', (event) => action(event.currentTarget, async () => { await loadSales(); if (selected) await loadDetails(selected, offset); }));
+$('refreshBtn').addEventListener('click', ({ currentTarget: control }) => {
+  const generation = session;
+  return action(control, async () => {
+    await loadSales();
+    if (generation === session && selected) await loadDetails(selected, offset);
+  }, () => { if (generation === session) control.disabled = false; });
+});
 $('logoutBtn').addEventListener('click', logout);
 $('closeDetailsBtn').addEventListener('click', () => { detailRequest++; selected = null; $('detailsPanel').hidden = true; });
 // Paging manages disabled states itself; prevent overlapping loads with both controls.
@@ -218,7 +228,7 @@ async function loadGrants(nextOffset = 0) {
     const data = await apiRequest(`/api/admin/ticket-grants?limit=${limit}&offset=${nextOffset}${filter ? `&salesmanId=${encodeURIComponent(filter)}` : ''}`, { headers: { 'X-Admin-Key': adminKey } });
     if (generation !== session || sequence !== grantsSequence) return;
     for (const grant of data.grants) {
-      const row = document.createElement('tr'); cell(row, formatDateTime(grant.createdAt)); cell(row, `${grant.salesmanName} / ${grant.salesmanCode}`); cell(row, `${grant.memberCode} / ${grant.maskedPhone}`); cell(row, `${grant.saleReference} / ${grant.purchaseQuantity} 件`); cell(row, `${grant.tickets} 次 / ${grant.reconciliationStatus === 'PENDING' ? '待核对' : grant.reconciliationStatus}`); $('allGrantRows').append(row);
+      const row = document.createElement('tr'); cell(row, formatClubTime(grant.createdAt)); cell(row, `${grant.salesmanName} / ${grant.salesmanCode}`); cell(row, `${grant.memberCode} / ${grant.maskedPhone}`); cell(row, `${grant.saleReference} / ${grant.purchaseQuantity} 条`); cell(row, `${grant.tickets} 次 / ${grant.reconciliationStatus === 'PENDING' ? '待核对' : grant.reconciliationStatus}`); $('allGrantRows').append(row);
     }
     $('grantsSummary').textContent = data.total ? `共 ${data.total} 笔发券记录。` : '暂无发券记录。';
     $('grantPreviousBtn').disabled = nextOffset === 0; $('grantNextBtn').disabled = nextOffset + limit >= data.total;

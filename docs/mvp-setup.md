@@ -1,16 +1,16 @@
 # TG + H5 Growth & Offline Redemption MVP (Cloudflare Native)
 
-Run every command below from the repository root, not from `docs/`.
+Run local setup commands from the repository root. For current EVO Club acceptance, see [salesman attribution](salesman-testing.md), [purchase spins](salesman-ticket-grants-testing.md), [redemption and reconciliation](../staging/README.md#phase-1c-b2-线下核销) and [Telegram](phase-1d-telegram.md). The original Agent, task and commission walkthrough below is historical.
 Before local startup, create a local-only development configuration:
 
 ```powershell
-Copy-Item .env.example apps/worker/.dev.vars
+if (-not (Test-Path apps/worker/.dev.vars)) { Copy-Item .env.example apps/worker/.dev.vars }
 ```
 
 The template uses development placeholders and mock services. `.dev.vars` is
 ignored by Git; never add real credentials to tracked files.
 
-Independent MVP scaffold implementing **Plan 1**:
+Original **Plan 1** scaffold
 - **Cloudflare Pages** (`apps/web`):
   - C-end H5 WebApp (`/`) — primary entry for offline QR / WhatsApp / social links, compatible with Telegram Mini App auto-login.
   - Offline Agent Redemption Console (`/agent` or `/agent.html`) — camera QR scan + manual coupon lookup + deal amount input + commission trigger.
@@ -66,9 +66,19 @@ npm.cmd ci
 Wrangler 4 migration reference:
 https://developers.cloudflare.com/workers/wrangler/migration/update-v3-to-v4/
 
-### 2. Initialize & seed local D1 database
+### 2. Initialize local D1
 ```powershell
 npm.cmd run db:migrate:local
+```
+
+Migration 0013 starts with new guest trials paused. For a fresh local demo,
+open the owner panel under 奖品与预算 → 新游客试玩, check the current state
+and enable trials after verifying the local Worker and Pages versions.
+Existing legacy claims must settle normally. See the [cutover guide](../staging/README.md).
+
+Only for an isolated local demo of the legacy flow, seed sample data with
+
+```powershell
 npm.cmd run db:seed:local
 ```
 Seeded demo data includes:
@@ -103,7 +113,9 @@ npm.cmd run dev:web
 
 > Note on Windows PowerShell: if execution policy blocks `npm` or `npx`, invoke `npm.cmd` and `npx.cmd` directly.
 
-### 4. End-to-End Local Verification Walkthrough
+### 4. Historical Plan 1 walkthrough
+
+The old Tasks, wallet and Agent steps describe the original demo. In EVO Club use `/salesman` for offline redemption and `/admin` for manual reconciliation. Redeeming a Club voucher does not pay a commission.
 
 1. **Attribution + Spin First, Verify Later**:
    - Open `http://127.0.0.1:8788/?ref=DEMO888&utm_source=whatsapp` in your browser.
@@ -141,17 +153,15 @@ npm.cmd run dev:web
 
 ## Production Deployment Notes
 
-1. Create remote D1 database (`npx.cmd wrangler d1 create tg_growth_db`) and update `database_id` in `apps/worker/wrangler.toml`.
-2. Apply remote migration & seed:
-   - `npx.cmd wrangler d1 migrations apply tg_growth_db --remote`
-   - `npx.cmd wrangler d1 execute tg_growth_db --remote --file=./seed.sql`
-3. Set production secrets via `wrangler secret put`:
-   - `JWT_SECRET`, `ADMIN_API_KEY`, `TURNSTILE_SECRET_KEY`, `TG_BOT_TOKEN`, `TG_WEBHOOK_SECRET`, and your chosen SMS provider secrets (`TWILIO_*` or `SMS_WEBHOOK_*` or `WHATSAPP_CLOUD_*`).
-   - Switch `APP_ENV = "production"`, `ALLOW_MOCK_OTP = "false"`, `TURNSTILE_MODE = "live"`, `TG_API_MODE = "live"`, `SMS_PROVIDER = "twilio_verify"` (or `"webhook"`).
-4. Bind the Pages project to the Worker via a **Cloudflare Pages Service Binding** named `API` so all `/api/*` and `/webhook/*` traffic stays inside Cloudflare's edge network with zero origin IP exposure.
+Production changes require explicit authorization. Keep production configuration, Pages, Worker, D1, Bot, Turnstile and secrets separate from local development and Staging.
+
+1. Verify the intended D1 binding `DB`, back up existing data and check migration history. Apply only missing migrations in sequence through `0013` for this candidate. Keep guest admission paused during cutover. **Never import the local demo `seed.sql` into production.** Review campaign dates, stock, budgets and salesman access before opening the service.
+2. Use `APP_ENV=production`, `ALLOW_MOCK_OTP=false`, `TURNSTILE_MODE=real` and `TG_API_MODE=real`. Configure an actual SMS provider (`twilio_verify` or `webhook`) and its secrets. Exclude mock and Staging OTP settings.
+3. Keep `JWT_SECRET`, `ADMIN_API_KEY`, `TURNSTILE_SECRET_KEY`, `TG_BOT_TOKEN` and `TG_WEBHOOK_SECRET` in production Worker secrets. Match `TG_BOT_USERNAME`, `WEBAPP_PUBLIC_URL`, `CORS_ORIGIN`, the Mini App and webhook to the production Bot and HTTPS site.
+4. Verify that the Pages Service Binding `API` targets the production Worker for both `/api/*` and `/webhook/*`. Keep the local `API_ORIGIN` fallback out of production.
 
 ### Live Turnstile and OTP verification
 
-Set Worker `TURNSTILE_SITE_KEY` to your public widget site key and `TURNSTILE_SECRET_KEY` to its matching private secret. Register the Pages/custom hostname in the Turnstile widget settings. `/api/auth/config` exposes only the public site key; the secret stays in Worker bindings. The browser loads Cloudflare's explicit widget when the authentication modal opens, disables Send OTP until verified, and resets the one-use token after every send attempt, including failed requests. Expired tokens and load/widget failures require a fresh verification; the modal provides a retry button. Only `APP_ENV=local` together with `TURNSTILE_MODE=mock` uses the mock token. Production always requires a real widget, even if mock mode was accidentally left configured.
+Set Worker `TURNSTILE_SITE_KEY` to your public widget site key and `TURNSTILE_SECRET_KEY` to its matching private secret. Register the Pages/custom hostname in the Turnstile widget settings. `/api/auth/config` exposes only the public site key. The secret stays in Worker bindings. Verify that the browser requires a successful challenge before requesting an OTP and obtains a fresh token after each attempt, including failures. Reserve `TURNSTILE_MODE=mock` for local development. Production requires a real widget.
 
 OTP verification reserves each attempt atomically before contacting the provider. All admitted attempts, including provider errors, count toward the five-attempt cap. An exhausted challenge can remain `PENDING` while admitted requests finish: `attempts >= max_attempts` prevents further admission without prematurely rejecting an already-admitted valid response. Failed responses never rewrite terminal status, and successful responses must still be unexpired at consumption.

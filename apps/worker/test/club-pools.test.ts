@@ -228,7 +228,7 @@ test('EVO Club welcome → verified acquisition → purchase grant → one new v
   const seller = await post('salesman/login',{code,password});
   const sellerAuth = { Authorization:'Bearer '+seller.token, 'Idempotency-Key':'sale-example-0001' };
   assert.equal((await app.request('/api/admin/pools/WELCOME',{headers:sellerAuth},env)).status,403);
-  const trial = await post('wheel/guest-spin',{preview:await wheelPreview(env), guestFingerprint:'trial-club-flow',salesCode:code,pool:'PURCHASE'});
+  const trial = await post('wheel/v2/guest-spin',{guestRevision:1,preview:await wheelPreview(env), guestFingerprint:'trial-club-flow',salesCode:code,pool:'PURCHASE'});
   const phone = '+14155550106';
   const challenge = await post('auth/otp/send',{phone,salesCode:code,turnstileToken:'mock-pass'});
   const login = await post('auth/otp/verify',{phone,challengeId:challenge.challengeId,code:env.MOCK_OTP_CODE,guestClaimToken:trial.claimToken});
@@ -290,8 +290,9 @@ test('old Worker cannot allocate or spend through its old active prize queries, 
   assert.equal(sqlite.prepare("SELECT count(*) n FROM wheel_prizes WHERE is_active=1 AND pool!='LEGACY'").get()!.n,0);
   assert.throws(()=>sqlite.exec(`INSERT INTO wheel_spins(id,user_id,prize_id,idempotency_key,created_at)
     VALUES('legacy-request','user_demo_ref','prize_cash_5','old-call',1)`),/CLUB_DRAW_DENIED/);
-  assert.throws(()=>sqlite.exec(`INSERT INTO guest_spin_claims(id,claim_token,guest_fingerprint,prize_id,expires_at,created_at)
-    VALUES('hold','key','browser','prize_cash_5',9999999999,1)`),/CLUB_HOLD_DENIED/);
+  // Exercise the original pool guard independently of the protocol guard.
+  assert.throws(()=>sqlite.exec(`INSERT INTO guest_spin_claims(id,claim_token,guest_fingerprint,prize_id,expires_at,created_at,gate_revision)
+    VALUES('hold','key','browser','prize_cash_5',9999999999,1,1)`),/CLUB_HOLD_DENIED/);
   assert.equal((await readPool(db,'PURCHASE')).today,0);
   const earned = await spin('new');
   assert.equal(earned.remainingTickets,2);
@@ -433,8 +434,8 @@ test('stale and missing wheel snapshots never spend a different credit, replay s
   assert.equal((await request()).status,200);
   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM wheel_spins').get()!.n,1);
   assert.equal(sqlite.prepare('SELECT intro_available FROM users WHERE id=?').get(uid)!.intro_available,1);
-  const stale=await app.request('/api/wheel/guest-spin',{method:'POST',
-    body:JSON.stringify({preview:seen,guestFingerprint:'stale-snapshot'})},env);
+  const stale=await app.request('/api/wheel/v2/guest-spin',{method:'POST',
+    body:JSON.stringify({guestRevision:1,preview:seen,guestFingerprint:'stale-snapshot'})},env);
   assert.equal(stale.status,409);
   assert.equal(sqlite.prepare('SELECT count(*) n FROM guest_spin_claims').get()!.n,0);
 });

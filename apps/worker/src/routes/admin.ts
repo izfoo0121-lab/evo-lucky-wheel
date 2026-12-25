@@ -1,6 +1,7 @@
 import { reviewReceipt, history } from '../services/club-redemptions.ts';
 import { voucherSettings } from '../services/voucher-codes.ts';
 import { controls, readPool, publishPool } from '../services/club-pools.ts';
+import { readPrizeDrafts, savePrizeDrafts } from '../services/prize-drafts.ts';
 import { latestOwnerCode, ownerOtp } from '../lib/staging-otp.ts';
 import { getAccess, presentAccess, updateAccess, listGrants } from '../services/ticket-grants.service.ts';
 import { AppError } from '../db/helpers.ts';
@@ -14,21 +15,66 @@ export const adminRoutes = new Hono<AppContextEnv>();
 
 adminRoutes.use('*', requireAdminKey);
 
+// Separate from campaign history. A global policy restore must never reopen
+// guest admission during a mixed-version cutover.
+type GuestGate = {revision:number; paused:number};
+adminRoutes.get('/guest-gate', async c => {
+  c.header('Cache-Control','private, no-store');
+  const row = await c.env.DB.prepare('SELECT revision, paused FROM guest_trial_gate WHERE id=1').first<GuestGate>();
+  if (!row || !Number.isSafeInteger(row.revision) || row.revision < 1 || ![0,1].includes(row.paused))
+    throw new AppError(503,'GUEST_GATE_UNAVAILABLE','Guest trial gate unavailable');
+  return c.json({revision:row.revision, paused:row.paused===1});
+});
+adminRoutes.put('/guest-gate', async c => {
+  c.header('Cache-Control','private, no-store');
+  const body = await readObject(c.req);
+  const { revision, paused } = body;
+  if (Object.keys(body).length!==2 || typeof revision!=='number' || !Number.isSafeInteger(revision) ||
+      revision < 1 || revision >= Number.MAX_SAFE_INTEGER || typeof paused!=='boolean')
+    throw new AppError(400,'INVALID_GUEST_GATE','Expected a revision and a boolean pause state');
+  const row = await c.env.DB.prepare(`UPDATE guest_trial_gate SET paused=?,revision=revision+1
+    WHERE id=1 AND revision=? AND paused=? AND (paused=0 OR NOT EXISTS (
+      SELECT 1 FROM guest_spin_claims WHERE gate_revision IS NULL AND status='PENDING_AUTH'
+    )) RETURNING revision, paused`)
+    .bind(Number(paused),revision,Number(!paused)).first<GuestGate>();
+  if (!row && !paused && await c.env.DB.prepare(`SELECT 1 FROM guest_trial_gate
+    WHERE id=1 AND revision=? AND paused=1 AND EXISTS (
+      SELECT 1 FROM guest_spin_claims WHERE gate_revision IS NULL AND status='PENDING_AUTH'
+    )`).bind(revision).first()) {
+    throw new AppError(409,'GUEST_LEGACY_PENDING','Resolve pending legacy trials before reopening');
+  }
+  if (!row) throw new AppError(409,'GUEST_GATE_CHANGED','Read the latest guest trial gate before changing it');
+  return c.json({revision:row.revision, paused:row.paused===1});
+});
+
+adminRoutes.get('/prize-drafts', async c => {
+  c.header('Cache-Control', 'private, no-store');
+  return c.json(await readPrizeDrafts(c.env.DB));
+});
+adminRoutes.put('/prize-drafts', async c => {
+  c.header('Cache-Control', 'private, no-store');
+  return c.json(await savePrizeDrafts(c.env.DB, await c.req.json().catch(() => null)));
+});
+
 adminRoutes.get('/club-control', async c => {
   c.header('Cache-Control','no-store');
   return c.json(await controls(c.env.DB));
 });
 adminRoutes.put('/club-control', async c => c.json(await controls(c.env.DB,await readObject(c.req))));
-for (const action of ['restore','stock'] as const) {
-  adminRoutes.post('/pools/:pool/'+action, async c =>
-    c.json(await publishPool(c.env.DB,c.req.param('pool')!,await readObject(c.req),action)));
+// A pre-label Worker cannot handle these v2 writes, including restore and stock
+// edits that also create a new prize revision. Keep v1 for existing clients.
+for (const path of ['/pools/:pool','/pools-v2/:pool'] as const) {
+  adminRoutes.put(path, async c =>
+    c.json(await publishPool(c.env.DB, c.req.param('pool')!, await readObject(c.req))));
+  for (const action of ['restore','stock'] as const) {
+    adminRoutes.post(path+'/'+action, async c =>
+      c.json(await publishPool(c.env.DB,c.req.param('pool')!,await readObject(c.req),action)));
+  }
 }
 adminRoutes.get('/pools/:pool', async c => {
   c.header('Cache-Control', 'no-store');
   return c.json(await readPool(c.env.DB, c.req.param('pool')));
 });
-adminRoutes.put('/pools/:pool', async c =>
-  c.json(await publishPool(c.env.DB, c.req.param('pool'), await readObject(c.req))));
 
 adminRoutes.post('/staging-otp', async c => {
   c.header('Cache-Control', 'no-store');

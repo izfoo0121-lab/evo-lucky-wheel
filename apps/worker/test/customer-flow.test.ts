@@ -4,7 +4,9 @@ import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('../../web/public/js/customer-flow.js', import.meta.url), 'utf8');
 const { memberPool, memberTitle, miniAppTrialStorage, createCustomerFlow, loadCustomerSetup, prizeLabel, wheelTarget } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 function storage() { const data = new Map(); return { getItem: (k: string) => data.get(k), setItem: (k: string, v: string) => data.set(k, v), removeItem: (k: string) => data.delete(k) }; }
-const user = { id: 'u1', phoneE164: '+6591234567', spinTickets: 1 };
+const user = { id: 'u1', phoneE164: '+6591234567', spinTickets: 1,
+  introAvailable: true, purchaseTickets: 0, legacyTickets: 0, pendingGuestReward: false };
+const spent = { remainingTickets: 0, introAvailable: false, purchaseTickets: 0, legacyTickets: 0 };
 test('empty or unavailable wheel preserves auth setup and allows phone registration', async () => {
   for (const fails of [false, true]) {
     const api = async (path: string) => {
@@ -26,6 +28,80 @@ test('OTP success persists session and shows completion without wallet requests'
   assert.equal(f.state.complete, true); assert.equal(f.state.user, user);
   assert.deepEqual(paths, ['/api/auth/otp/verify']); assert.equal(s.getItem('tgg_user_token'), 'jwt');
 });
+test('invalid guest status cannot expire the pending claim or transfer its salesman', async () => {
+  for (const mini of [false, true]) {
+    const s = mini ? miniAppTrialStorage(storage()) : storage();
+    s.setItem('tgg_guest_claim_token', 'trial');
+    s.setItem('tgg_guest_sales', 'FIRST');
+    let data: unknown;
+    const f = createCustomerFlow({ storage: s, miniApp: mini, api: async () => data });
+    for (data of [{}, null, { claimed: 'true' }, { expiresAt: '1', salesCode: 'OTHER' },
+      { expiresAt: 0 }, { expiresAt: Math.floor(Date.now()/1000)+600, salesCode: 5 }]) {
+      await assert.rejects(f.restore(), /Sambungan gagal/);
+      assert.equal(f.salesCode({ getCode: () => 'OTHER' }), 'FIRST');
+      assert.equal(s.getItem('tgg_guest_claim_token'), 'trial');
+      assert.equal(s.getItem('tgg_guest_sales'), 'FIRST');
+    }
+    data = { expiresAt: null, salesCode: null };
+    await f.restore();
+    assert.equal(f.state.pending, null);
+  }
+});
+
+test('unconfirmed OTP success retains the claim across reload until a valid login', async () => {
+  const s = storage();
+  s.setItem('tgg_guest_claim_token', 'trial');
+  s.setItem('tgg_guest_sales', 'FIRST');
+  s.setItem('tgg_guest_expiry', String(Math.floor(Date.now()/1000)+600));
+  const challenge = { phone: user.phoneE164, challengeId: 'challenge' };
+  let response: unknown;
+  const api = async (path: string, opts: any) => {
+    if (path.endsWith('/guest-status')) return { claimed: true };
+    assert.equal(opts.body.guestClaimToken, 'trial');
+    return response;
+  };
+  const f = createCustomerFlow({ storage: s, api });
+  for (response of [{}, { user, token: ' ' }, { user: {}, token: 'x' },
+    { user, token: 'x', claimedReward: {} }, { user, token: 'x', previousGuestReward: { prize: {} } }]) {
+    await assert.rejects(f.verify(challenge, 'demo'), /Sambungan gagal/);
+    assert.equal(f.state.pending.uncertain, true);
+    assert.equal(f.state.complete, false);
+    assert.equal(s.getItem('tgg_user_token'), undefined);
+    assert.equal(s.getItem('tgg_guest_claim_token'), 'trial');
+    assert.equal(s.getItem('tgg_guest_sales'), 'FIRST');
+  }
+  const retry = createCustomerFlow({ storage: s, api });
+  await retry.restore();
+  assert.equal(retry.state.pending.claimed, true);
+  response = { token: 'session', user, claimedReward: { prize: { id: 'same' } } };
+  await retry.verify(challenge, 'demo');
+  assert.equal(retry.state.complete, true);
+  assert.equal(retry.state.pending, null);
+});
+
+test('invalid or mismatched account refresh cannot replace a valid member session', async () => {
+  const s = storage();
+  s.setItem('tgg_user_token', 'session');
+  let response: unknown = { user };
+  const f = createCustomerFlow({ storage: s, api: async () => response });
+  await f.restore();
+  for (response of [{}, null, { user: { ...user, id: 'other' } }, { user: { ...user, spinTickets: -1 } }]) {
+    await assert.rejects(f.restore(), /Sambungan gagal/);
+    assert.equal(f.state.user, user);
+    assert.equal(f.state.complete, true);
+    assert.equal(s.getItem('tgg_user_token'), 'session');
+  }
+});
+
+test('incomplete guest recovery never consumes the pending claim in the page', async () => {
+  const pending = { ...user, pendingGuestReward: true, spinTickets: 0 };
+  const f = createCustomerFlow({ storage: storage(), api: async (path: string) =>
+    path.endsWith('/verify') ? { user: pending, token: 'session' } : { user, claimedReward: {} } });
+  await f.verify({ phone: user.phoneE164, challengeId: 'challenge' }, 'demo');
+  await assert.rejects(f.recoverGuest(), /Sambungan gagal/);
+  assert.equal(f.state.user, pending);
+});
+
 test('restored phone session completes; Telegram-only session does not', async () => {
   for (const phone of [user.phoneE164, null]) {
     const s = storage(); s.setItem('tgg_user_token', 'jwt');
@@ -41,9 +117,9 @@ test('wrong OTP preserves pending result and never reports completion', async ()
 });
 test('pending claim survives refresh, uses original challenge and clears on auth response', async () => {
   const s = storage(); let body: any;
-  const f = createCustomerFlow({ storage: s, api: async () => ({ claimToken: 'pending', prize: { id: 'p1', code: 'ONE', prizeType: 'NONE' } }) });
-  await f.spin('fingerprint');
-  const restored = createCustomerFlow({ storage: s, api: async (_: string, opts: any) => { body = opts.body; return { token: 'jwt', user, claimedReward: { prize: {} } }; } });
+  const f = createCustomerFlow({ storage: s, api: async () => ({ claimToken: 'pending', expiresAt: Math.floor(Date.now()/1000)+900, prize: { id: 'p1', code: 'ONE', prizeType: 'NONE' } }) });
+  await f.spin('fingerprint', '', 'preview', 1);
+  const restored = createCustomerFlow({ storage: s, api: async (_: string, opts: any) => { body = opts.body; return { token: 'jwt', user, claimedReward: { prize: { id: 'p1' } } }; } });
   assert.equal(restored.state.pending.prize.code, 'ONE');
   await restored.verify({ phone: user.phoneE164, challengeId: 'original' }, '123456');
   assert.deepEqual(body, { phone: user.phoneE164, challengeId: 'original', code: '123456', guestClaimToken: 'pending' });
@@ -57,7 +133,7 @@ test('restored login suppresses stale guest claim and non-auth failure preserves
 test('sign out during spin discards response from the previous session', async () => {
   let resolve: any; const s = storage();
   const f = createCustomerFlow({ storage: s, api: () => new Promise(r => { resolve = r; }) });
-  const pending = f.spin('fp'); f.signOut(); resolve({ claimToken: 'late', prize: { id: 'p' } });
+  const pending = f.spin('fp', '', 'preview', 1); f.signOut(); resolve({ claimToken: 'late', prize: { id: 'p' } });
   assert.equal(await pending, null); assert.equal(f.state.pending, null); assert.equal(s.getItem('tgg_guest_claim_token'), undefined);
 });
 test('deleted or expired account clears stale session for fresh phone login', async () => {
@@ -70,10 +146,29 @@ test('deleted or expired account clears stale session for fresh phone login', as
 test('authenticated spin uses tickets and never creates a guest claim after reload', async () => {
   const s = storage(); s.setItem('tgg_user_token', 'jwt'); const paths: string[] = [];
   const f = createCustomerFlow({ storage: s, api: async (path: string) => {
-    paths.push(path); return path.endsWith('/me') ? { user: { ...user } } : { remainingTickets: 0, reward: { prize: { id: 'p1' } } };
+    paths.push(path); return path.endsWith('/me') ? { user: { ...user } } : { ...spent, reward: { prize: { id: 'p1' } } };
   } });
   await f.restore(); await f.spin('fp');
   assert.deepEqual(paths, ['/api/auth/me', '/api/wheel/spin']); assert.equal(f.state.user.spinTickets, 0); assert.equal(f.state.pending, null);
+});
+test('incomplete member spin replies keep the original H5 balance and retry key until a valid replay', async () => {
+  const valid = { ...spent, reward: { prize: { id: 'winner' } } };
+  for (const invalid of [null, {}, { ...spent, reward: {} }, { ...spent, reward: { prize: { id: ' ' } } },
+    { ...valid, remainingTickets: -1 }, { ...valid, purchaseTickets: undefined }, { ...valid, legacyTickets: 0.5 },
+    { ...valid, introAvailable: 'false' }, { ...valid, remainingTickets: 1 }]) {
+    const keys: string[] = [];
+    const f = createCustomerFlow({ storage: storage(), api: async (path: string, options: any) => {
+      if (path.endsWith('/verify')) return { token: 'session', user: { ...user, introAvailable: false, purchaseTickets: 1 } };
+      keys.push(options.headers['Idempotency-Key']);
+      return keys.length === 1 ? invalid : valid;
+    } });
+    await f.verify({ phone: user.phoneE164, challengeId: 'c' }, 'test');
+    await assert.rejects(f.spin('device'), /Sambungan gagal/);
+    assert.deepEqual([f.state.user.spinTickets, f.state.user.purchaseTickets, f.hasUnresolvedSpin()], [1, 1, true]);
+    assert.equal((await f.spin('device')).id, 'winner');
+    assert.ok(keys[0] && keys[0] === keys[1]);
+    assert.deepEqual([f.state.user.spinTickets, f.hasUnresolvedSpin()], [0, false]);
+  }
 });
 test('neutral labels never expose old prize titles and wheel centers returned index', () => {
   assert.equal(prizeLabel({ id: 'p1', title: '$50 in store', prizeType: 'COUPON_FIXED' }, 0), 'Hadiah 1');
@@ -83,7 +178,7 @@ test('neutral labels never expose old prize titles and wheel centers returned in
 
 test('account refresh receives granted tickets and preserves member identity', async () => {
   const s = storage(); s.setItem('tgg_user_token', 'jwt'); let tickets = 0;
-  const f = createCustomerFlow({ storage: s, api: async () => ({ user: { ...user, referralCode: 'MEMBER01', spinTickets: tickets } }) });
+  const f = createCustomerFlow({ storage: s, api: async () => ({ user: { ...user, referralCode: 'MEMBER01', spinTickets: tickets, introAvailable: false, purchaseTickets: tickets } }) });
   await f.restore(); assert.equal(f.state.user.spinTickets, 0);
   tickets = 1; await f.restore();
   assert.equal(f.state.user.spinTickets, 1); assert.equal(f.state.user.referralCode, 'MEMBER01'); assert.equal(f.state.complete, true);
@@ -92,7 +187,7 @@ test('older account refresh cannot overwrite newer balance or resurrect a signed
   const s = storage(); s.setItem('tgg_user_token', 'jwt'); const pending: Array<(v: unknown) => void> = [];
   const f = createCustomerFlow({ storage: s, api: () => new Promise(resolve => pending.push(resolve)) });
   const older = f.restore(); const newer = f.restore();
-  pending[1]!({ user: { ...user, spinTickets: 2 } }); await newer;
+  pending[1]!({ user: { ...user, spinTickets: 2, purchaseTickets: 1 } }); await newer;
   pending[0]!({ user: { ...user, spinTickets: 0 } }); await older;
   assert.equal(f.state.user.spinTickets, 2);
   const late = f.restore(); f.signOut(); pending[2]!({ user }); await late;
@@ -103,7 +198,7 @@ test('refresh started before a spin cannot restore the consumed ticket', async (
   let first = true;
   const f = createCustomerFlow({ storage: s, api: async (path: string) => {
     if (path.endsWith('/me')) { if (first) { first = false; return { user: { ...user } }; } return new Promise(resolve => { resolveRefresh = resolve; }); }
-    return {remainingTickets: 0, reward: {prize: {id: 'p1'}}};
+    return {...spent, reward: {prize: {id: 'p1'}}};
   }});
   await f.restore(); const refresh = f.restore(); await f.spin('fp');
   resolveRefresh({user: { ...user }}); await refresh;
@@ -116,11 +211,11 @@ test('Mini App reload retains trial and salesman but cannot use Telegram to bypa
   const calls: string[] = [];
   const api = async (path: string) => {
     calls.push(path);
-    if (path.endsWith('guest-spin')) return { claimToken: 'trial', prize: { id: 'a' } };
+    if (path.endsWith('guest-spin')) return { claimToken: 'trial', expiresAt: Math.floor(Date.now()/1000)+900, prize: { id: 'a' } };
     if (path.endsWith('verify')) return { user, token: 'session' };
     return { user: { ...user, telegramId: '77' } };
   };
-  await createCustomerFlow({ api, storage: store }).spin('browser', 'DAVID');
+  await createCustomerFlow({ api, storage: store }).spin('browser', 'DAVID', 'preview', 1);
   const flow = createCustomerFlow({ api, storage: miniAppTrialStorage(session) });
   assert.equal(flow.state.pending.salesCode, 'DAVID');
   await assert.rejects(flow.telegram('proof', false));
@@ -130,23 +225,23 @@ test('Mini App reload retains trial and salesman but cannot use Telegram to bypa
   assert.equal(store.getItem('tgg_guest_sales'), undefined);
   await flow.telegram('proof', true);
   assert.equal(flow.state.user.telegramId, '77');
-  assert.deepEqual(calls, ['/api/wheel/guest-spin', '/api/auth/otp/verify', '/api/auth/telegram/bind']);
+  assert.deepEqual(calls, ['/api/wheel/v2/guest-spin', '/api/auth/otp/verify', '/api/auth/telegram/bind']);
 });
 
 test('expired guest result releases old salesman both after reload and in an open tab', async () => {
   const s = storage();
   const visit = { getCode: () => 'JASON' };
   let n = 0;
-  const api = async () => ({ claimToken: 'trial-' + ++n, expiresAt: Date.now() / 1000 + 1800, prize: { id: 'one' } });
+  const api = async () => ({ claimToken: 'trial-' + ++n, expiresAt: Math.floor(Date.now() / 1000) + 1800, prize: { id: 'one' } });
   const flow = createCustomerFlow({ storage: s, api });
-  await flow.spin('browser', 'DAVID');
+  await flow.spin('browser', 'DAVID', 'preview', 1);
   assert.equal(flow.salesCode(visit), 'DAVID');
   s.setItem('tgg_guest_expiry', '1');
   const restored = createCustomerFlow({ storage: s, api });
   assert.equal(restored.state.pending, null);
   assert.equal(restored.salesCode(visit), 'JASON');
   assert.equal(s.getItem('tgg_guest_sales'), undefined);
-  await restored.spin('browser', 'JASON');
+  await restored.spin('browser', 'JASON', 'preview', 1);
   assert.equal(restored.state.pending.claimToken, 'trial-2');
   restored.state.pending.expiresAt = 1;
   assert.equal(restored.salesCode({ getCode: () => '' }), '');
@@ -158,7 +253,7 @@ test('legacy pending claim without a cached deadline checks server before attrib
   s.setItem('tgg_guest_claim_token', 'old');
   s.setItem('tgg_guest_sales', 'DAVID');
   const flow = createCustomerFlow({ storage: s, api: async (path: string) => {
-    assert.equal(path, '/api/wheel/guest-status');
+    assert.equal(path, '/api/wheel/v2/guest-status');
     return { expiresAt: null };
   } });
   await flow.restore();
@@ -173,11 +268,11 @@ for (const mini of [false, true]) test('lost last spin survives refresh and acco
   const keys: string[] = [];
   let member = 'alex';
   const api = async (path: string, opts: any) => {
-    if (path !== '/api/wheel/spin') return { token: 'session', user: { ...user, id: member, spinTickets: seen.size ? 0 : 1 } };
+    if (path !== '/api/wheel/spin') return { token: 'session', user: { ...user, id: member, introAvailable: !seen.size, spinTickets: seen.size ? 0 : 1 } };
     const key = opts.headers['Idempotency-Key'];
     keys.push(key);
     if (!seen.has(key)) { seen.add(key); throw new TypeError('lost response'); }
-    return { remainingTickets: 0, reward: { prize: { id: 'original' } } };
+    return { ...spent, reward: { prize: { id: 'original' } } };
   };
   const reload = async () => {
     const flow = createCustomerFlow({ storage: store, api });
@@ -207,7 +302,7 @@ test('expired Telegram binding preserves verified phone and claimed reward', asy
   const s = storage();
   const api = async (path: string) => {
     if (path.endsWith('/bind')) throw Object.assign(Error('expired'), { code: 'TG_PROOF_EXPIRED' });
-    return { user, token: 'phone-session', claimedReward: { spinId: 'kept' } };
+    return { user, token: 'phone-session', claimedReward: { spinId: 'kept', prize: { id: 'p1' } } };
   };
   const f = createCustomerFlow({ storage: s, api });
   const verified = await f.verify({ phone: user.phoneE164, challengeId: 'c' }, 'test');
@@ -236,11 +331,11 @@ test('blocked storage and silent write failures prevent spending a ticket', asyn
 
 test('server guest source survives a different scan, Telegram login clears the expired notice', async () => {
   const f = createCustomerFlow({ storage: storage(), api: async (path: string) => {
-    if (path.endsWith('guest-spin')) return { claimToken: 'trial', salesCode: 'DAVID', prize: { id: 'g' } };
+    if (path.endsWith('guest-spin')) return { claimToken: 'trial', expiresAt: Math.floor(Date.now()/1000)+900, salesCode: 'DAVID', prize: { id: 'g' } };
     if (path.endsWith('miniapp')) return { user: { ...user }, token: 'session' };
-    return { remainingTickets: 0, reward: { prize: { id: 'winner' } } };
+    return { ...spent, reward: { prize: { id: 'winner' } } };
   } });
-  await f.spin('browser', 'JASON');
+  await f.spin('browser', 'JASON', 'preview', 1);
   assert.equal(f.state.pending.salesCode, 'DAVID');
   f.state.pending.expiresAt = 1;
   assert.equal(f.expireTrial(), true);
@@ -260,7 +355,7 @@ test('phone session survives issuance failure, reload and interrupted member rec
     if (path.endsWith('/me')) return { user: pendingUser };
     assert.equal(path, '/api/wheel/recover-guest');
     if (++attempts === 1) throw new TypeError('offline');
-    return { user: { ...pendingUser, pendingGuestReward: false }, claimedReward: { spinId: 'original' } };
+    return { user: { ...pendingUser, introAvailable: false, pendingGuestReward: false }, claimedReward: { spinId: 'original', prize: { id: 'p1' } } };
   };
   const flow = createCustomerFlow({ storage: s, api });
   await flow.verify({ phone: user.phoneE164, challengeId: 'once' }, 'test');
@@ -284,7 +379,7 @@ for (const mini of [false, true]) test('correct stale seller without replacing g
     store.setItem('tgg_guest_expiry', String(expiresAt));
     store.setItem('tgg_guest_sales', owner || 'MISSING');
     const f = createCustomerFlow({ storage: store, api: async (path: string, opts: any) => {
-      assert.equal(path, '/api/wheel/guest-status');
+    assert.equal(path, '/api/wheel/v2/guest-status');
       assert.equal(opts.body.claimToken, 'pending');
       return { expiresAt, salesCode: owner };
     } });
@@ -312,7 +407,7 @@ for (const mini of [false, true]) test('lost OTP response survives reload and hi
   let attempts = 0;
   const api = async (path: string, opts: any) => {
     if (path.endsWith('guest-spin')) return {
-      claimToken: 'original', prize: { id: 'one' }, expiresAt: Date.now() / 1000 + 900, salesCode: mini ? null : 'DAVID',
+      claimToken: 'original', prize: { id: 'one' }, expiresAt: Math.floor(Date.now() / 1000) + 900, salesCode: mini ? null : 'DAVID',
     };
     if (path.endsWith('guest-status')) {
       assert.equal(opts.body.claimToken, 'original');
@@ -326,7 +421,7 @@ for (const mini of [false, true]) test('lost OTP response survives reload and hi
   };
   const open = () => createCustomerFlow({ storage: store, api });
   const first = open();
-  await first.spin('trial-browser');
+  await first.spin('trial-browser', '', 'preview', 1);
   await assert.rejects(first.verify(challenge, 'code'), /connection lost/);
   assert.equal(first.state.pending.uncertain, true);
   assert.equal(first.state.pending.expiresAt, 0);
@@ -353,7 +448,7 @@ test('a definite OTP rejection retains the pending prize deadline', async () => 
     if (path.endsWith('guest-spin')) return { claimToken: 'trial', prize: { id: 'one' }, expiresAt };
     throw Object.assign(new Error('wrong OTP'), { code: 'OTP_INVALID', status: 401 });
   } });
-  await f.spin('browser');
+  await f.spin('browser', '', 'preview', 1);
   await assert.rejects(f.verify({ phone: user.phoneE164, challengeId: 'c' }, 'wrong'), /wrong OTP/);
   assert.equal(f.state.pending.expiresAt, expiresAt);
   assert.equal(store.getItem('tgg_guest_expiry'), String(expiresAt));

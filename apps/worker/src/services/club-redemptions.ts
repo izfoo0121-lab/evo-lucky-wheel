@@ -89,11 +89,17 @@ export async function history(db:D1Database,seller:string|undefined,query:Record
     WHERE (?='' OR r.salesman_id=?) AND (?='' OR r.sale_reference=?) AND (?='' OR r.review=?)`;
   const ref=invoice.trim().toUpperCase();
   const args=[seller||'',seller||'',ref,ref,review,review];
-  const rows=await db.prepare(`SELECT ${receiptFields} ${filter} ORDER BY r.created_at DESC,r.id LIMIT 25 OFFSET ?`)
-    .bind(...args,Number(offset)).all<Receipt>();
-  const totals=await db.prepare(`SELECT count(*) total,coalesce(sum(r.discount_cents),0) discount ${filter}`)
-    .bind(...args).first();
-  return {rows:rows.results,...totals};
+  // One statement keeps reviews, page rows and totals in the same read snapshot.
+  // Anchor on the aggregate so an out-of-range page still carries the real totals.
+  const {results}=await db.prepare(`SELECT totals.*,page.* FROM
+    (SELECT count(*) total,coalesce(sum(r.discount_cents),0) discount ${filter}) totals
+    LEFT JOIN (SELECT ${receiptFields} ${filter}
+      ORDER BY r.created_at DESC,r.id LIMIT 25 OFFSET ?) page ON 1
+    ORDER BY page.created_at DESC,page.id`)
+    .bind(...args,...args,Number(offset)).all<Receipt & {total:number;discount:number}>();
+  const {total,discount}=results[0]!;
+  const rows=results.filter(r=>r.id!==null).map(({total,discount,...receipt})=>receipt);
+  return {rows,total,discount};
 }
 
 export async function reviewReceipt(db:D1Database,id:string,body:Input) {

@@ -12,6 +12,11 @@ export function createD1Shim(beforeMigration?: string) {
   );
   sqlite.exec(migrationSql);
   sqlite.exec(seedSql);
+  // Ordinary fixtures model a site that has already opened. Migration tests
+  // apply 0013 separately and assert that a real upgrade starts paused.
+  if (sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='guest_trial_gate'").get()) {
+    sqlite.exec('UPDATE guest_trial_gate SET paused=0 WHERE id=1');
+  }
 
   const normalizeBindings = (args: unknown[]) =>
     args.map((v) => (v === undefined ? null : v));

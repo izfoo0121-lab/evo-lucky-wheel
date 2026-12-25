@@ -24,6 +24,14 @@ export function salesmanErrorText(error) {
   return '请求失败，请稍后重试。';
 }
 
+function matchesGrant(receipt, pending) {
+  const { memberCode, saleReference, purchaseQuantity } = pending.body;
+  return typeof receipt?.id === 'string' && receipt.id.trim().length > 0 &&
+    receipt.salesmanId === pending.salesmanId && receipt.memberCode === memberCode &&
+    receipt.saleReference === saleReference && receipt.purchaseQuantity === purchaseQuantity &&
+    receipt.tickets === 1; // Current ticket_grants CHECK. Never derive a count from the quantity.
+}
+
 // Session credentials and in-flight purchase identity deliberately live only in memory.
 export function createSalesmanFlow({ api, key = () => crypto.randomUUID() }) {
   const state = { token: '', salesman: null, customer: null, pending: null, receipt: null, busy: false };
@@ -58,13 +66,17 @@ export function createSalesmanFlow({ api, key = () => crypto.randomUUID() }) {
       if (!/^[A-Z0-9_-]{3,64}$/.test(memberCode)) throw new SalesmanInputError(messages.INVALID_MEMBER_CODE);
       if (!/^[A-Z0-9][A-Z0-9 _./-]{2,79}$/.test(saleReference)) throw new SalesmanInputError(messages.INVALID_SALE_REFERENCE);
       if (!Number.isSafeInteger(payload.purchaseQuantity) || payload.purchaseQuantity < 1 || payload.purchaseQuantity > 1000000) throw new SalesmanInputError(messages.INVALID_PURCHASE_QUANTITY);
-      state.pending = Object.freeze({ key: key(), body: Object.freeze({ memberCode, saleReference, purchaseQuantity: payload.purchaseQuantity }) });
+      const salesmanId = state.salesman?.id;
+      if (typeof salesmanId !== 'string' || !salesmanId.trim()) throw new SalesmanInputError('无法确认销售员身份，请重新登录后再发放。');
+      state.pending = Object.freeze({ key: key(), salesmanId, body: Object.freeze({ memberCode, saleReference, purchaseQuantity: payload.purchaseQuantity }) });
     }
     const pending = state.pending; state.busy = true;
     try {
       const data = await request('/grants', { method: 'POST', body: pending.body, headers: { 'Idempotency-Key': pending.key } });
-      if (!data.grant?.id) throw new SalesmanInputError('返回结果不完整，请用原单据编号重试。');
-      if (generation === epoch) { state.receipt = data.grant; state.pending = null; }
+      if (generation !== epoch) return;
+      if (!matchesGrant(data?.grant, pending)) throw new SalesmanInputError('返回结果不完整或回执与原交易不符。');
+      state.receipt = data.grant;
+      state.pending = null;
       return data;
     } catch (error) {
       // Only a first definitive rejection proves this request did not commit. A retry may follow a lost success.

@@ -161,8 +161,8 @@ test('guest response lost then rescan recovers original active seller even when 
   const { env, sqlite } = setup(t);
   sqlite.exec("INSERT INTO salesmen (id, name, code, created_at) VALUES ('d','David','DAVID',1),('j','Jason','JASON',1)");
   const spin = async (salesCode: string) => {
-    const result = await app.request('/api/wheel/guest-spin', {
-      method: 'POST', body: JSON.stringify({ preview:await wheelPreview(env), guestFingerprint: 'replay-seller', salesCode }),
+    const result = await app.request('/api/wheel/v2/guest-spin', {
+      method: 'POST', body: JSON.stringify({ guestRevision:1, preview:await wheelPreview(env), guestFingerprint: 'replay-seller', salesCode }),
     }, env);
     assert.equal(result.status, 200);
     return await result.json() as any;
@@ -197,6 +197,166 @@ test('disabled original seller cannot transfer credit to rescan; expired guest c
   assert.equal(sqlite.prepare('SELECT count(*) n FROM salesman_acquisitions').get()!.n, 0);
   await verify(await send('+60123456796'), fresh.claimToken);
   assert.equal(sqlite.prepare('SELECT salesman_id FROM salesman_acquisitions').get()!.salesman_id, 'j');
+});
+
+for (const otpFirst of [true,false]) test('elapsed retry protects the winning hold, cost and seller, OTP commits first='+otpFirst, async t => {
+  const {env,sqlite,verify} = setup(t);
+  const now = Math.floor(Date.now()/1000);
+  t.mock.timers.enable({apis:['Date'],now:now*1000});
+  sqlite.function('unixepoch',()=>Math.floor(Date.now()/1000));
+  sqlite.exec(`UPDATE wheel_prizes SET weight=0 WHERE pool='WELCOME' AND discount_cents<>100;
+    INSERT INTO salesmen(id,name,code,created_at) VALUES ('a','Test A','ALPHA',1),('b','Test B','BRAVO',1)`);
+  const guestFingerprint = 'mock-race-browser';
+  const old = await guestTrialSpin(env,{guestFingerprint,ip:null,salesCode:'ALPHA'});
+  sqlite.prepare('UPDATE guest_spin_claims SET expires_at=?').run(now+1);
+  const otp = await sendOtpChallenge(env,{phone:'+12025550123',ip:null,salesCode:'BRAVO',turnstileToken:'mock-pass'});
+  // Stop immediately before and after the real verification batch. Delivery runs later.
+  const started = Promise.withResolvers<void>(), commit = Promise.withResolvers<void>();
+  const reserved = Promise.withResolvers<void>(), deliver = Promise.withResolvers<void>();
+  const batch = env.DB.batch.bind(env.DB);
+  env.DB.batch = async statements => {
+    if (statements.length !== 5) return batch(statements);
+    started.resolve();
+    await commit.promise;
+    const result = await batch(statements);
+    reserved.resolve();
+    await deliver.promise;
+    return result;
+  };
+  const verifying = verify(otp,old.claimToken);
+  await Promise.race([started.promise,verifying.then(()=>assert.fail('missing verification batch'))]);
+  const counts = () => ({...sqlite.prepare(`SELECT today,month,
+      (SELECT COUNT(*) FROM guest_spin_claims) AS claims,
+      (SELECT SUM(stock_reserved) FROM wheel_prizes WHERE pool='WELCOME') AS held,
+      (SELECT COUNT(*) FROM wheel_spins) AS delivered,(SELECT COUNT(*) FROM coupons) AS coupons,
+      (SELECT COUNT(*) FROM salesman_acquisitions) AS acquisitions,
+      (SELECT salesman_id FROM salesman_acquisitions LIMIT 1) AS seller
+      FROM club_budget WHERE pool='WELCOME'`).get()});
+  const expected = {today:100,month:100,claims:1,held:1,delivered:0,coupons:0,acquisitions:1,seller:'a'};
+  try {
+    t.mock.timers.tick(1000);
+    const status = await app.request('/api/wheel/v2/guest-status',{method:'POST',
+      body:JSON.stringify({claimToken:old.claimToken})},env);
+    assert.deepEqual(await status.json(),{elapsed:true,expiresAt:null,salesCode:null});
+    const preview = await wheelPreview(env);
+    if (otpFirst) {
+      commit.resolve();
+      await Promise.race([reserved.promise,verifying.then(()=>assert.fail('missing delivery gate'))]);
+      assert.deepEqual(counts(),expected);
+    }
+    const response = await app.request('/api/wheel/v2/guest-spin',{method:'POST',body:JSON.stringify({
+      guestRevision:1,guestFingerprint,previousClaimToken:old.claimToken,salesCode:'BRAVO',preview,
+    })},env);
+    if (otpFirst) {
+      assert.deepEqual(counts(),expected);
+      assert.equal(response.status,409);
+      assert.equal((await response.json() as any).error.code,'GUEST_STATUS_CHANGED');
+    } else {
+      assert.equal(response.status,200);
+      assert.equal(sqlite.prepare('SELECT status FROM guest_spin_claims WHERE claim_token=?').get(old.claimToken)!.status,'EXPIRED');
+      assert.deepEqual(counts(),{...expected,claims:2,acquisitions:0,seller:null});
+    }
+  } finally {
+    commit.resolve(); deliver.resolve();
+    await verifying;
+  }
+  const login=await verifying;
+  assert.equal(login.user.pendingGuestReward,false);
+  if (otpFirst) {
+    assert.ok(login.claimedReward);
+    assert.deepEqual(counts(),{...expected,held:0,delivered:1,coupons:1});
+  } else {
+    assert.equal(login.claimedReward,null);
+    assert.deepEqual(counts(),{...expected,claims:2,seller:'b'});
+  }
+});
+
+test('conditional retry cannot return an unrelated active result for a non-final reference',async t=>{
+  const {env,sqlite}=setup(t);
+  const old=await guestTrialSpin(env,{guestFingerprint:'old-browser',ip:null});
+  const active=await guestTrialSpin(env,{guestFingerprint:'new-browser',ip:null});
+  const retry=(previousClaimToken:unknown)=>app.request('/api/wheel/v2/guest-spin',{method:'POST',
+    body:JSON.stringify({guestRevision:1,guestFingerprint:'new-browser',previousClaimToken})},env);
+  for (const token of [old.claimToken,'unknown',null,'',false]) {
+    const response=await retry(token);
+    assert.equal(response.status,409);
+    assert.equal((await response.json() as any).error.code,'GUEST_STATUS_CHANGED');
+  }
+  sqlite.prepare('UPDATE guest_spin_claims SET expires_at=1 WHERE claim_token=?').run(old.claimToken);
+  const response=await retry(old.claimToken);
+  assert.equal(response.status,200);
+  assert.equal((await response.json() as any).claimToken,active.claimToken);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM club_allocations').get()!.n,1);
+});
+
+test('a conditional retry waits if the original hold was outside the bounded cleanup batch',async t=>{
+  const {env,sqlite}=setup(t);
+  sqlite.exec(`WITH RECURSIVE jobs(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM jobs WHERE n<51)
+    INSERT INTO guest_spin_claims (id,claim_token,guest_fingerprint,prize_id,expires_at,created_at,gate_revision)
+    SELECT 'trial'||n,'test'||n,'browser-'||n,'club_0_0',n,n,1 FROM jobs;
+    UPDATE wheel_prizes SET stock_reserved=51 WHERE id='club_0_0';`);
+  // Model the same bounded selection without assuming an ordering of row IDs.
+  const old=sqlite.prepare(`SELECT id,guest_fingerprint,claim_token FROM guest_spin_claims
+    WHERE id NOT IN (SELECT id FROM guest_spin_claims WHERE status='PENDING_AUTH'
+      AND expires_at<=? AND NOT EXISTS (SELECT 1 FROM users WHERE pending_guest_id=guest_spin_claims.id) LIMIT 50)`)
+    .get(Math.floor(Date.now()/1000))!;
+  const input={ip:null,guestFingerprint:String(old.guest_fingerprint),previousClaimToken:String(old.claim_token)};
+  await assert.rejects(guestTrialSpin(env,input),{code:'GUEST_STATUS_CHANGED'});
+  assert.equal(sqlite.prepare('SELECT status FROM guest_spin_claims WHERE id=?').get(old.id)!.status,'PENDING_AUTH');
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM guest_spin_claims').get()!.n,51);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM club_allocations').get()!.n,1);
+  assert.equal(sqlite.prepare("SELECT stock_reserved n FROM wheel_prizes WHERE id='club_0_0'").get()!.n,1);
+  assert.equal((await guestTrialSpin(env,input)).alreadySpun,false);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM club_allocations').get()!.n,1);
+});
+
+test('normal expiry allows one conditional replacement with the new seller and one budget charge',async t=>{
+  const {env,sqlite}=setup(t);
+  sqlite.exec("INSERT INTO salesmen(id,name,code,created_at) VALUES ('a','Test A','ALPHA',1),('b','Test B','BRAVO',1)");
+  const guestFingerprint='same-browser';
+  const old=await guestTrialSpin(env,{guestFingerprint,ip:null,salesCode:'ALPHA'});
+  sqlite.exec('UPDATE guest_spin_claims SET expires_at=1');
+  const input={guestFingerprint,previousClaimToken:old.claimToken,ip:null,salesCode:'BRAVO'};
+  const [first,second]=await Promise.all([guestTrialSpin(env,input),guestTrialSpin(env,input)]);
+  assert.equal(first.claimToken,second.claimToken);
+  assert.notEqual(first.claimToken,old.claimToken);
+  assert.equal(first.salesCode,'BRAVO');
+  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM guest_spin_claims WHERE status='EXPIRED'").get()!.n,1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM club_allocations').get()!.n,1);
+  assert.equal(sqlite.prepare("SELECT SUM(stock_reserved) n FROM wheel_prizes WHERE pool='WELCOME'").get()!.n,1);
+});
+
+test('guest status separates server expiry, reservation, claim and unknown without changing any rows', async t => {
+  const { env, sqlite } = setup(t);
+  // Shadow the two tables in this private memory database. No draw or OTP is needed.
+  sqlite.function('unixepoch', () => 100);
+  sqlite.exec(`
+    INSERT INTO salesmen (id, name, code, created_at) VALUES ('seller','Test','FIRST',1);
+    CREATE TEMP TABLE users (pending_guest_id TEXT);
+    INSERT INTO users VALUES ('held');
+    CREATE TEMP TABLE guest_spin_claims (id TEXT, claim_token TEXT, status TEXT, expires_at INTEGER, salesman_id TEXT);
+    INSERT INTO guest_spin_claims VALUES
+      ('late','late','PENDING_AUTH',100,'seller'),
+      ('held','held','PENDING_AUTH',1,'seller'),
+      ('done','done','CLAIMED',1,NULL),
+      ('expired','expired','EXPIRED',1,NULL);
+    PRAGMA query_only=ON;
+  `);
+  const changes = () => sqlite.prepare('SELECT total_changes() AS n').get()?.n;
+  const before = changes();
+  const status = async (claimToken: string) => {
+    const response = await app.request('/api/wheel/v2/guest-status', {
+      method:'POST', body:JSON.stringify({claimToken}),
+    }, env);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.deepEqual(await status('late'), {elapsed:true, expiresAt:null, salesCode:null});
+  assert.deepEqual(await status('held'), {reserved:true, expiresAt:1, salesCode:null});
+  assert.deepEqual(await status('done'), {claimed:true});
+  assert.deepEqual(await status('expired'), {expiresAt:null, salesCode:null});
+  assert.deepEqual(await status('missing'), {uncertain:true});
+  assert.equal(changes(), before);
 });
 
 test('unknown seller can be corrected without another reservation, including on legacy cached trials', async t => {

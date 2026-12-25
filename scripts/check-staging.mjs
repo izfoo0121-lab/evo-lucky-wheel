@@ -1,9 +1,10 @@
+import { buildAssets, priorSnapshot, readPublic } from './staging-assets.mjs';
 import { localIssues, remoteIssues, cloudflareReader } from './staging-readiness.mjs';
 // Offline by default. Assemble disposable, isolated Wrangler projects without any .dev.vars or .env.
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -34,6 +35,26 @@ assert.equal(v.TURNSTILE_MODE, 'real');
 assert.equal(v.TG_API_MODE, 'real');
 assert.ok(!Object.keys(v).some(k => /SECRET|TOKEN|ADMIN_API_KEY|STAGING_OTP|MOCK_OTP_CODE/.test(k)));
 const parent = join(root, '.wrangler');
+// Pinned 23-file public subset of the reviewed 833656ec snapshot. No private
+// Wrangler files or historical Functions are inputs to the asset pair.
+const prior = priorSnapshot(process.argv.slice(2));
+let previous;
+if (prior) {
+  for (const dir of [parent, join(parent, prior), join(parent, prior, 'pages')]) {
+    assert.ok(lstatSync(dir).isDirectory(), 'Expected a local snapshot directory');
+  }
+  previous = readPublic(join(parent, prior, 'pages/public'));
+}
+const bundle = buildAssets(readPublic(join(root, 'apps/web/public')), previous,
+  prior ? 'b0571a7ef40b4b8e7eec54178724a41193bfc5635fc4da638e45857a65251fbc' : undefined);
+function writeAssets(dir, files) {
+  for (const [name, bytes] of files) {
+    const dest = join(dir, name);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, bytes, { flag: 'wx' });
+    assert.ok(readFileSync(dest).equals(bytes), 'Asset readback failed: ' + name);
+  }
+}
 mkdirSync(parent, { recursive: true });
 const stage = mkdtempSync(join(parent, 'offline-'));
 const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: 'true', WRANGLER_LOG: 'warn' };
@@ -54,20 +75,9 @@ try {
   }
   for (const dir of ['src', 'migrations']) cpSync(join(root, 'apps/worker', dir), join(api, dir), { recursive: true });
   cpSync(join(root, 'apps/web/functions'), join(site, 'functions'), { recursive: true });
-  const assets = [
-    'index.html', 'luffman-evo.jpg', 'admin.html', 'salesman.html', 'css/app.css', 'css/club.css', 'css/customer.css', 'css/admin.css',
-    'css/salesman.css', 'js/admin.js', 'js/staff.js', 'js/admin-pools.js', 'js/vouchers.js', 'js/qr.js', 'js/api.js', 'js/app.js', 'js/customer-flow.js', 'js/customer-i18n.js',
-    'js/sales-attribution.js', 'js/salesman-flow.js', 'js/salesman.js', 'js/redemptions.js', 'js/turnstile.js',
-  ];
-  for (const file of assets) {
-    cpSync(join(root, 'apps/web/public', file), join(site, 'public', file));
-    if (file.endsWith('.jpg')) continue;
-    const source = readFileSync(join(site, 'public', file), 'utf8');
-    for (const [, path, imported] of source.matchAll(/(?:src|href)="\/((?:css|js)\/[^"]+)"|from '\.\/([^']+)'/g)) {
-      if (imported) assert.ok(assets.includes('js/' + imported), 'Missing script ' + imported);
-      if (path) assert.ok(assets.includes(path), 'Missing asset ' + path);
-    }
-  }
+  writeAssets(join(site, 'public'), bundle.forward);
+  if (bundle.rollback) writeAssets(join(stage, 'rollback-public'), bundle.rollback);
+  console.log('Public asset version:', bundle.version, bundle.rollback ? 'paired' : 'check only');
   check(api, ['deploy', '--dry-run', '--outdir', 'out']);
   check(site, ['pages', 'functions', 'build', 'functions', '--outdir', 'out', '--build-output-directory', 'public']);
   if (process.argv.includes('--keep')) {

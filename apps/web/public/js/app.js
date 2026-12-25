@@ -1,10 +1,10 @@
 import { renderQrSvg } from './qr.js';
 import { createVouchers } from './vouchers.js';
-import { customerLanguage, message } from './customer-i18n.js';
+import { customerLanguage, message } from './customer-i18n.js?v=4';
 import { apiRequest } from './api.js';
 import { createTurnstileController } from './turnstile.js';
 import { createSalesVisit, createOtpLifecycle } from './sales-attribution.js';
-import { createClubEntry, memberPool, memberTitle, miniAppTrialStorage, createCustomerFlow, loadCustomerSetup, prizeLabel, wheelTarget } from './customer-flow.js';
+import { createClubEntry, memberPool, memberTitle, miniAppTrialStorage, trialStorageV2, createCustomerFlow, loadCustomerSetup, prizeLabel, wheelTarget } from './customer-flow.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 let local, session;
@@ -14,11 +14,16 @@ const ui = customerLanguage(local, () => {
   drawWheel(); vouchers.render();
   if (turnstile) turnstile.changeLanguage(screen === 'auth');
 });
-function prizeText(prize, index) {
+function prizeText(prize, index, compact = false) {
   const label = prizeLabel(prize, index);
+  if (!compact && prize?.prizeType === 'COUPON_FIXED' && prize.discountCents > 0 && typeof prize.label === 'string' && prize.label) {
+    return message('{0} · {1}', label, prize.label);
+  }
   return label === `Hadiah ${index + 1}` ? message('Hadiah {0}', index + 1) : message(label);
 }
-const initData = new URLSearchParams(location.hash.slice(1)).get('tgWebAppData') || '';
+const launchParams = new URLSearchParams(location.hash.slice(1));
+const miniApp = launchParams.has('tgWebAppData') || launchParams.has('tgWebAppPlatform');
+const initData = launchParams.get('tgWebAppData') || '';
 const source = new URLSearchParams(location.search);
 const start = new URLSearchParams(initData).get('start_param');
 if (!source.has('sales') && start?.startsWith('sales_')) source.set('sales', start.slice(6));
@@ -26,17 +31,19 @@ const salesVisit = createSalesVisit(source.toString(), session);
 const resolveEntry = createClubEntry(source);
 let botUrl = '';
 // Do not restore another Telegram account's cached phone session.
-if (initData) local = miniAppTrialStorage(session);
-const flow = createCustomerFlow({ api: apiRequest, storage: local });
+if (miniApp) local = miniAppTrialStorage(session);
+const flow = createCustomerFlow({ api: apiRequest, storage: trialStorageV2(local), miniApp });
 let otp = createOtpLifecycle();
 let turnstile;
-const vouchers = createVouchers({ renderQrSvg, api:apiRequest, ui, getToken:() => flow.state.token, errorText });
+const vouchers = createVouchers({ renderQrSvg, api:apiRequest, ui, getToken:() => flow.sessionCurrent() ? flow.state.token : '', errorText });
 let pools = { welcome:[], purchase:[], legacy:[] };
 const poolNames = { welcome:'Roda alu-aluan', purchase:'Roda pembelian', legacy:'Roda terdahulu' };
 let selectedPool;
 let prizes = [];
 let angle = 0;
 let ready = false;
+let initializing = false;
+let allowAutoLogin = miniApp;
 let wheelReady = false;
 let busy = false;
 let screen = 'wheel';
@@ -60,6 +67,9 @@ function errorText(error) {
     WHEEL_CHANGED: 'Roda berubah. Tiada putaran ditolak. Semak roda sebelum memutar lagi.',
     NO_PRIZES_AVAILABLE: 'Tiada hadiah tersedia buat masa ini. Cuba lagi kemudian.',
     STOCK_CONTENTION: 'Roda sedang sibuk. Cuba lagi sebentar nanti.',
+    GUEST_STATUS_CHANGED: 'Roda sedang sibuk. Cuba lagi sebentar nanti.',
+    GUEST_TRIAL_PAUSED: 'Putaran percubaan baharu dijeda sementara. Anda masih boleh menuntut hadiah yang sah.',
+    GUEST_CLIENT_UPDATE_REQUIRED: 'Gunakan versi terkini EVO Club untuk putaran percubaan baharu. Jangan padam data pelayar anda.',
     TG_PHONE_REQUIRED: 'Akaun belum dipautkan. Log masuk dengan nombor telefon asal dahulu, kemudian pautkan Telegram.',
     TG_ALREADY_BOUND: 'Akaun sudah dipautkan kepada akaun lain. Semak akaun ahli atau hubungi khidmat pelanggan. Akaun asal tidak berubah.',
     TG_LEGACY_ACCOUNT: 'Hubungi khidmat pelanggan untuk menyemak keahlian akaun Telegram lama ini.',
@@ -91,7 +101,7 @@ function showStatus(text) {
 }
 function salesBanner() {
   const code = flow.salesCode(salesVisit);
-  const hasLink = !flow.state.pending?.claimed && new URLSearchParams(location.search).has('sales');
+  const hasLink = !flow.state.pending?.ownerOnly && !flow.state.elapsed && new URLSearchParams(location.search).has('sales');
   $('salesBanner').classList.toggle('hidden', !code && !hasLink);
   ui.set('salesBanner', code
     ? message('Kod jemputan: {0}. Daftar dengan nombor telefon. Akaun sedia ada tidak dikira sebagai pendaftaran baharu.', code)
@@ -105,8 +115,16 @@ function checkExpiry() {
 let winningUserId = null;
 let recoveredUserId = null;
 let previewLocked = false;
+// Separate the previous tap target from the next debit. Preserve the choice
+// through voucher navigation, pool previews and a same-tab page reload.
+let lastDrawMember = null;
+let repeatLocked = false;
+let repeatTimer;
+if (!miniApp) {
+  try { lastDrawMember = session?.getItem('evo_last_draw_member') || null; } catch { /* Memory only. */ }
+}
 function syncWheel(user) {
-  const pool = memberPool(user, pools);
+  const pool = memberPool(user, pools, flow.state.preferPurchase);
   if (winningUserId && (winningUserId !== user?.id || !selectedPool)) {
     winningUserId = null;
     ui.set('drawResult', '');
@@ -156,7 +174,7 @@ function guestPrizeIndex(prize) {
 }
 
 function syncGuestDial(pending) {
-  const index = pending && !pending.claimed && !pending.uncertain
+  const index = pending && !pending.ownerOnly && !pending.uncertain
     ? guestPrizeIndex(pending.prize) : -1;
   $('wheelPanel').classList.toggle('guest-receipt', Boolean(pending && index < 0));
   if (index >= 0) {
@@ -169,7 +187,66 @@ function syncGuestDial(pending) {
   return index;
 }
 
+function rememberDraw(user) {
+  if (miniApp || !user) return;
+  clearTimeout(repeatTimer);
+  lastDrawMember = user.id;
+  try { session?.setItem('evo_last_draw_member', user.id); } catch { /* Keep the in-memory guard. */ }
+  repeatLocked = true;
+  repeatTimer = setTimeout(() => { repeatLocked = false; render(); }, 650);
+}
+
+const spinLabels = {
+  purchase: ['Guna 1 putaran pembelian', 'Putar lagi\n1 putaran pembelian'],
+  welcome: ['Guna 1 putaran alu-aluan', 'Putar lagi\n1 putaran alu-aluan'],
+  legacy: ['Guna 1 putaran terdahulu', 'Putar lagi\n1 putaran terdahulu'],
+};
+function renderMemberActions(user, recovering) {
+  const member = !miniApp && ready && flow.state.complete && user;
+  const play = document.querySelector('.play');
+  play.classList.toggle('h5-member', Boolean(member));
+  $('wheelAccount').hidden = !member;
+  $('wheelMember').textContent = member ? member.referralCode || '' : '';
+  $('wheelPhone').textContent = member ? '•••• ' + member.phoneE164.slice(-4) : '';
+  $('wheelSwitchBtn').disabled = !member || busy;
+  const preview = !$('nextWheelBtn').hidden;
+  const receipt = Boolean(member && (winningUserId || recoveredUserId));
+  const again = Boolean(member && lastDrawMember === member.id && !recovering &&
+    !member.pendingGuestReward && !preview && wheelReady && member.spinTickets > 0);
+  const spin = $('spinBtn');
+  const count = !member ? 0 : selectedPool === 'welcome' ? Number(member.introAvailable && !member.pendingGuestReward)
+    : selectedPool === 'purchase' ? member.purchaseTickets : member.legacyTickets;
+  $('poolBalance').hidden = !member || Boolean(recoveredUserId);
+  ui.set('poolBalance', member ? message('Baki roda ini: {0}', count) : '');
+  if (member && !spin.disabled && !recovering && !preview) ui.set('spinBtn', spinLabels[selectedPool][0]);
+  if (again || (receipt && !recovering)) {
+    spin.hidden = true;
+    spin.disabled = true;
+  }
+  play.classList.toggle('member-result', receipt && !preview && !recoveredUserId && !recovering);
+  // One voucher link in a stable location on the H5 wheel, including after the final spin.
+  $('winActions').hidden = !member;
+  $('resultVouchers').hidden = !member;
+  $('resultVouchers').disabled = busy;
+  const repeat = $('spinAgainBtn');
+  repeat.hidden = !again;
+  repeat.disabled = !again || busy || repeatLocked || previewLocked || Boolean(flow.state.pending);
+  ui.set('spinAgainBtn', again ? spinLabels[selectedPool][1] : 'Putar lagi');
+}
+
 function render() {
+  const sessionCurrent = flow.sessionCurrent();
+  if (!sessionCurrent) {
+    // Shared H5 credentials changed elsewhere. Only a fresh page can load that session.
+    ready = false;
+    screen = 'wheel';
+    otp = createOtpLifecycle();
+    $('otpForm').reset();
+    $('salesBanner').classList.add('hidden');
+    for (const id of ['drawResult','claimOutcome','pendingClaimText','otpHint','authStatus']) ui.set(id, '');
+    $('retryInitBtn').classList.remove('hidden');
+    showStatus('Muat semula akaun dahulu.');
+  }
   $('language').disabled = busy;
   clearTimeout(expiryTimer);
   flow.expireTrial();
@@ -179,12 +256,16 @@ function render() {
   if (flow.state.trialExpired) {
     salesBanner();
     ui.set('drawResult', 'Percubaan anda telah tamat tempoh. Cuba lagi atau log masuk dengan nombor telefon.');
+  } else if (flow.state.pending?.ownerOnly) {
+    salesBanner();
+    ui.set('drawResult', '');
   }
   const recovering = flow.hasUnresolvedSpin();
-  const { user, token, pending, complete } = flow.state;
+  const { user, token, pending, complete, guestAllowed } = flow.state;
+  const needsLogin = !token && !pending && !guestAllowed;
   if (screen === 'vouchers' && !complete) screen = 'wheel';
   if (screen !== 'vouchers') vouchers.close();
-  $('voucherOpen').classList.toggle('hidden', !complete || screen === 'vouchers');
+  $('voucherOpen').classList.toggle('hidden', !complete || screen === 'vouchers' || (!miniApp && screen === 'wheel'));
   $('voucherOpen').disabled = busy;
   $('voucherPanel').classList.toggle('hidden', screen !== 'vouchers');
   $('memberPanel').classList.toggle('hidden', !complete || screen === 'vouchers');
@@ -200,27 +281,34 @@ function render() {
   document.body.classList.toggle('wheel-screen', screen === 'wheel');
   document.querySelector('.play').classList.toggle('pending-claim', Boolean(ready && pending));
   syncWheel(user);
+  const trialBlocked = !token && !pending && guestAllowed && wheelReady && !pools.guestRevision;
+  const trialPaused = pausedTrialRecovery();
   const guestIndex = syncGuestDial(ready ? pending : null);
   ui.set('ticketSources',complete ? message('Alu-aluan {0} · Pembelian {1} · Terdahulu {2}',
     Number(Boolean(user.introAvailable) && !user.pendingGuestReward),user.purchaseTickets ?? 0,user.legacyTickets ?? 0) : '');
-  if (ready) $('retryInitBtn').classList.toggle('hidden', wheelReady);
+  if (ready) $('retryInitBtn').classList.toggle('hidden', screen === 'auth' || (wheelReady && !(needsLogin && allowAutoLogin) && !trialBlocked && !trialPaused));
   $('memberCode').textContent = complete ? user.referralCode || '' : '';
   $('memberTickets').textContent = complete ? String(user.spinTickets) : '0';
   $('recoverGuestBtn').classList.toggle('hidden', !user?.pendingGuestReward);
   $('recoverGuestBtn').disabled = busy || !ready;
   $('refreshAccountBtn').disabled = !ready || busy;
-  $('wheelPanel').classList.toggle('hidden', screen !== 'wheel');
+  // Do not flash a welcome wheel while checking a Telegram member or after a failed lookup.
+  $('wheelPanel').classList.toggle('hidden', screen !== 'wheel' || needsLogin || (miniApp && !ready));
   $('authPanel').classList.toggle('hidden', screen !== 'auth');
   $('successPanel').classList.toggle('hidden', screen !== 'success');
   ui.set('authActionBtn', complete ? 'Status ahli' : 'Daftar / Log masuk');
   $('authActionBtn').disabled = !ready || busy;
-  $('retryInitBtn').disabled = busy;
-  $('ticketCount').textContent = user ? String(user.spinTickets) : token ? '—' : pending ? '0' : '1';
-  $('spinBtn').disabled = previewLocked || Boolean(user?.pendingGuestReward) || !ready || busy || Boolean(pending) || (!recovering && (!wheelReady || Boolean(token && (!user || user.spinTickets <= 0))));
-  ui.set('spinBtn', user?.pendingGuestReward ? 'Tuntut hadiah percubaan dahulu' : busy ? 'Sedang diproses…' : recovering ? 'Sambung putaran terakhir' : !wheelReady ? 'Roda tidak tersedia' : pending ? 'Sahkan nombor telefon dahulu' : user && user.spinTickets <= 0 ? 'Tiada baki putaran' : 'Putar sekarang');
+  $('retryInitBtn').disabled = sessionCurrent && (busy || initializing);
+  $('ticketCount').textContent = user ? String(user.spinTickets) : token || needsLogin || trialPaused || trialBlocked ? '—' : pending ? '0' : '1';
+  $('spinBtn').disabled = needsLogin || trialBlocked || previewLocked || Boolean(user?.pendingGuestReward) || !ready || busy || Boolean(pending) || (!recovering && !trialPaused && (!wheelReady || Boolean(token && (!user || user.spinTickets <= 0))));
+  ui.set('spinBtn', needsLogin ? (initializing ? 'Memuatkan aktiviti…' : 'Log masuk semula untuk meneruskan.') :
+    user?.pendingGuestReward ? 'Tuntut hadiah percubaan dahulu' : busy ? 'Sedang diproses…' : recovering || trialPaused ? 'Sambung putaran terakhir' : !wheelReady || trialBlocked ? 'Roda tidak tersedia' : pending ? 'Sahkan nombor telefon dahulu' : user && user.spinTickets <= 0 ? 'Tiada baki putaran' : 'Putar sekarang');
+  renderMemberActions(user, recovering);
   $('pendingClaimCard').classList.toggle('hidden', !ready || !pending);
   if (pending?.claimed) {
     ui.set('pendingClaimText', 'Putaran ini telah dituntut. Log masuk dengan nombor telefon asal untuk melihat keputusan.');
+  } else if (pending?.reserved) {
+    ui.set('pendingClaimText', 'Hadiah ini telah dikhaskan. Log masuk dengan nombor telefon asal untuk menuntutnya.');
   } else if (pending?.uncertain) {
     ui.set('pendingClaimText', 'Keputusan belum dapat disahkan. Muat semula halaman atau minta kod pengesahan baharu untuk nombor asal.');
   } else if (ready && pending) {
@@ -229,8 +317,8 @@ function render() {
   if (complete) {
     const phone = user.phoneE164;
     $('verifiedPhone').textContent = phone.slice(0, 3) + ' •••• ' + phone.slice(-4);
-  }
-  $('tgLogin').classList.toggle('hidden', !initData || Boolean(token || pending) || screen !== 'wheel');
+  } else $('verifiedPhone').textContent = '';
+  $('tgLogin').classList.toggle('hidden', !ready || !initData || Boolean(token || pending) || screen !== 'wheel');
   $('tgLogin').disabled = busy || !ready;
   $('connectTg').classList.toggle('hidden', !complete || Boolean(user?.telegramId) || !(initData || botUrl));
   $('connectTg').disabled = busy || !ready;
@@ -370,7 +458,7 @@ function drawWheel(){
     }
     ctx.fill();ctx.restore();
     ctx.fillStyle=ink;ctx.textAlign='center';ctx.textBaseline='middle';
-    const label=ui.text(prizeText(prize,index));
+    const label=ui.text(prizeText(prize,index,true));
     const amount=label.match(/^RM (\d+\.\d\d)$/);
     ctx.font='900 '+(n<5?63:51)+'px "Segoe UI", Arial, sans-serif';
     if(amount){
@@ -398,13 +486,28 @@ async function animate(index) {
   });
   angle %= Math.PI * 2;
 }
+// Load the guest gate and slices together. An old preview can still serve members.
+function previewPools(data) {
+  const compatible = Number.isSafeInteger(data.guestRevision) && data.guestRevision > 0 && typeof data.guestPaused === 'boolean';
+  return {
+    welcome:data.prizes ?? [], purchase:data.purchasePrizes ?? [], legacy:data.legacyPrizes ?? [],
+    guestRevision:compatible ? data.guestRevision : null,
+    guestPaused:compatible && data.guestPaused,
+  };
+}
+// The last reservation may have emptied the preview before its response reached
+// this browser. During a pause, v2 can return that hold but cannot create one.
+function pausedTrialRecovery() {
+  const { token, pending, guestAllowed } = flow.state;
+  return !token && !pending && guestAllowed && pools.guestPaused && Boolean(pools.guestRevision);
+}
 // Recovered results are historical. Only a fresh preview may populate the live wheel.
 async function reloadAfterReward(notice) {
   selectedPool = null;
   pools = { welcome:[], purchase:[], legacy:[] };
   try {
     const data = await apiRequest('/api/wheel/prizes');
-    pools = { welcome:data.prizes ?? [], purchase:data.purchasePrizes ?? [], legacy:data.legacyPrizes ?? [] };
+    pools = previewPools(data);
     // Returning from vouchers while awaiting the response can cache the empty pool.
     selectedPool = null;
   } catch (refreshError) {
@@ -415,37 +518,69 @@ async function reloadAfterReward(notice) {
 }
 
 async function init() {
-  if (busy) return;
+  if (busy || initializing) return;
+  initializing = true;
   ready = false; wheelReady = false; render(); showStatus('Memuatkan aktiviti…'); $('retryInitBtn').classList.add('hidden');
   try {
-    const { config, prizes: availablePrizes, purchasePrizes, legacyPrizes, wheelError } = await loadCustomerSetup(apiRequest);
+    const setup = await loadCustomerSetup(apiRequest);
+    const { config, wheelError } = setup;
     botUrl = /^[a-zA-Z0-9_]{2,29}bot$/i.test(config.tgBotUsername || '') ? 'https://t.me/' + config.tgBotUsername : '';
     if (config.appEnv === 'staging' && config.smsProvider === 'staging_owner') {
       ui.set('otpInstructions', 'Ujian dalaman: gunakan nombor yang diluluskan dan dapatkan kod daripada pentadbir. Tiada SMS dihantar.');
       ui.set('sendOtpBtn', 'Minta kod ujian');
       ui.set('otpCodeLabel', 'Kod ujian 6 digit');
     }
-    pools = { welcome:availablePrizes, purchase:purchasePrizes, legacy:legacyPrizes };
+    pools = previewPools(setup);
     selectedPool = null;
     if (!turnstile) turnstile = createTurnstileController(config, { window, document, language: ui.widgetLanguage, show: value => ui.set('turnstileStatus', value) });
-    await flow.restore();
+    let loginError = '';
+    try { await flow.restore(); }
+    catch (error) {
+      // The OTP endpoint still understands original claims during a rollback.
+      if (!flow.state.pending || error.code !== 'GUEST_CLIENT_UPDATE_REQUIRED') throw error;
+      loginError = errorText(error);
+    }
+    // An unfinished phone claim belongs to its original session. Never exchange it
+    // for a Telegram login, even when a new menu link requests a different screen.
+    if (allowAutoLogin && !flow.state.token && !flow.state.pending) {
+      try {
+        if (!initData) throw new Error('Sesi Telegram telah tamat. Buka semula EVO Club atau gunakan nombor telefon.');
+        await flow.telegram(initData, false, { automatic:true });
+      } catch (error) {
+        // Keep OTP and retry available without offering a guest spin on connection/auth failures.
+        loginError = errorText(error);
+      }
+    }
     ui.set('successTitle', memberTitle());
     ui.set('claimOutcome', '');
     ready = true;
-    const entry = resolveEntry(flow);
+    const entry = resolveEntry(flow, { autoLogin:allowAutoLogin && flow.state.complete });
     screen = entry.screen;
     drawWheel(); salesBanner();
-    const unavailable = screen === 'wheel' && wheelError && !pools[memberPool(flow.state.user,pools)].length;
-    showStatus(entry.hint || (unavailable ? 'Roda tidak tersedia buat masa ini. Tekan “Daftar / Log masuk” untuk mengesahkan nombor telefon. Cuba putar semula kemudian.' : ''));
+    const unavailable = screen === 'wheel' && wheelError && !pools[memberPool(flow.state.user,pools,flow.state.preferPurchase)].length;
+    const guestNotice = pausedTrialRecovery() ? 'GUEST_TRIAL_PAUSED' :
+      !flow.state.token && !flow.state.pending && flow.state.guestAllowed && pools.welcome.length && !pools.guestRevision && 'GUEST_CLIENT_UPDATE_REQUIRED';
+    showStatus(loginError || (guestNotice && errorText({code:guestNotice})) || entry.hint || (unavailable ? 'Roda tidak tersedia buat masa ini. Tekan “Daftar / Log masuk” untuk mengesahkan nombor telefon. Cuba putar semula kemudian.' : ''));
     $('retryInitBtn').classList.toggle('hidden', !wheelError);
-    render();
     if (screen === 'vouchers') void vouchers.load();
   } catch (error) {
-    showStatus(errorText(error)); $('retryInitBtn').classList.remove('hidden'); render();
+    showStatus(errorText(error)); $('retryInitBtn').classList.remove('hidden');
+  } finally {
+    initializing = false;
+    render();
   }
 }
-$('retryInitBtn').addEventListener('click', init);
+$('retryInitBtn').addEventListener('click', () => flow.sessionCurrent() ? init() : location.reload());
+if (!miniApp) {
+  function checkSharedSession() {
+    const previous = flow.state.pending;
+    if (!flow.sessionCurrent() || previous !== flow.state.pending) render();
+  }
+  window.addEventListener('storage', checkSharedSession);
+  window.addEventListener('pageshow', checkSharedSession);
+}
 async function refreshAccount(announce = true) {
+  if (!flow.sessionCurrent() || flow.state.pending?.ownerOnly) return render();
   checkExpiry();
   if (!ready || busy || !flow.state.token) return;
   busy = true; render();
@@ -453,7 +588,7 @@ async function refreshAccount(announce = true) {
     await flow.restore();
     if (announce && flow.state.complete) {
       const data = await apiRequest('/api/wheel/prizes');
-      pools = { welcome:data.prizes ?? [], purchase:data.purchasePrizes ?? [], legacy:data.legacyPrizes ?? [] };
+      pools = previewPools(data);
       selectedPool = null;
     }
     if (!flow.state.complete) {
@@ -470,6 +605,7 @@ $('recoverGuestBtn').addEventListener('click', async () => {
   try {
     const reward = await flow.recoverGuest();
     if (reward) {
+      rememberDraw(flow.state.user);
       ui.set('claimOutcome', message('Hasil percubaan berjaya dituntut: {0}', prizeText(reward.prize, prizes.findIndex(p => p.id === reward.prize.id))));
       showStatus(''); go('success', 'recover');
       await reloadAfterReward();
@@ -480,7 +616,7 @@ $('recoverGuestBtn').addEventListener('click', async () => {
 $('refreshAccountBtn').addEventListener('click', () => void refreshAccount());
 window.addEventListener('focus', () => void refreshAccount(false));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshAccount(false); });
-$('voucherOpen').onclick = () => {
+$('resultVouchers').onclick = $('voucherOpen').onclick = () => {
   if (busy || !flow.state.complete) return;
   go('vouchers');
 };
@@ -489,14 +625,22 @@ $('authActionBtn').addEventListener('click', openAuth);
 $('claimVerifyBtn').addEventListener('click', openAuth);
 $('returnWheelBtn').addEventListener('click', () => go('wheel'));
 $('closeAuthBtn').addEventListener('click', () => { if (!busy) go('wheel'); });
-$('switchPhoneBtn').addEventListener('click', () => {
-  if (busy) return;
+$('wheelSwitchBtn').onclick = switchAccount;
+$('switchPhoneBtn').addEventListener('click', switchAccount);
+function switchAccount() {
+  if (busy || !ready || !flow.state.complete || !flow.sessionCurrent()) return render();
+  allowAutoLogin = false;
   showStatus(''); ui.set('claimOutcome', ''); flow.signOut(); otp = createOtpLifecycle(); $('otpForm').reset();
   ui.set('otpHint', ''); ui.set('authStatus', ''); ui.set('drawResult', '');
   go('wheel'); openAuth();
-});
-$('spinBtn').addEventListener('click', async () => {
-  if (previewLocked || recoveredUserId || $('spinBtn').hidden || !ready || (!wheelReady && !flow.hasUnresolvedSpin()) || busy) return;
+}
+$('spinBtn').addEventListener('click', () => spinFrom('spinBtn'));
+$('spinAgainBtn').onclick = () => spinFrom('spinAgainBtn');
+async function spinFrom(buttonId) {
+  const button = $(buttonId);
+  if (button.disabled || button.hidden || previewLocked || recoveredUserId || !ready || busy ||
+      (!wheelReady && !flow.hasUnresolvedSpin() && !pausedTrialRecovery())) return;
+  if (flow.state.complete && (screen !== 'wheel' || !flow.sessionCurrent())) return render();
   if (winningUserId) {
     winningUserId = null;
     ui.set('drawResult', '');
@@ -504,14 +648,16 @@ $('spinBtn').addEventListener('click', async () => {
   busy = true; render(); showStatus('');
   try {
     const recovering = flow.hasUnresolvedSpin();
-    const prize = await flow.spin(fingerprint, salesVisit.getCode(), pools[selectedPool]?.[0]?.preview);
+    const prize = await flow.spin(fingerprint, salesVisit.getCode(), pools[selectedPool]?.[0]?.preview, pools.guestRevision);
     if (!prize) return;
     salesBanner();
     const index = flow.state.pending ? guestPrizeIndex(prize) : prizes.findIndex(p => p.id === prize.id);
     if (!recovering && index >= 0) {
       await animate(index);
+      if (!ready) return;
       winningUserId = flow.state.user?.id ?? null;
     }
+    if (flow.state.complete) rememberDraw(flow.state.user);
     const historical = recovering || index < 0;
     if (historical) recoveredUserId = flow.state.user?.id ?? null;
     ui.set('drawResult', message(recoveredUserId ? 'Keputusan putaran terakhir: {0}.' : 'Keputusan direkodkan: {0}.', prizeText(prize, index)));
@@ -521,14 +667,17 @@ $('spinBtn').addEventListener('click', async () => {
       await reloadAfterReward();
     }
   } catch (error) {
+    if (!ready) return;
     if (error.code === 'WHEEL_CHANGED') {
       try {
         if (flow.state.token) await flow.restore();
         const data = await apiRequest('/api/wheel/prizes');
-        pools = {welcome:data.prizes, purchase:data.purchasePrizes, legacy:data.legacyPrizes};
+        pools = previewPools(data);
         selectedPool = null;
       } catch (refreshError) { showStatus(errorText(refreshError)); return; }
     }
+    if (error.code === 'GUEST_TRIAL_PAUSED') pools.guestPaused = true;
+    if (error.code === 'GUEST_CLIENT_UPDATE_REQUIRED') pools.guestRevision = null;
     if (error.code === 'NO_PRIZES_AVAILABLE') {
       wheelReady = false;
       prizes = [];
@@ -536,8 +685,9 @@ $('spinBtn').addEventListener('click', async () => {
     }
     showStatus(errorText(error));
   } finally { busy = false; render(); }
-});
+}
 $('sendOtpBtn').addEventListener('click', async () => {
+  if (!flow.sessionCurrent()) return render();
   if (busy || !ready) return;
   const phone = $('otpPhoneInput').value.trim();
   if (!/^\+[1-9]\d{7,14}$/.test(phone)) { ui.set('authStatus', 'Masukkan nombor telefon bermula dengan + dan kod negara, contohnya +60 untuk Malaysia.'); return; }
@@ -592,7 +742,10 @@ $('otpForm').addEventListener('submit', async (event) => {
       }
       ui.set('authStatus', '');
       const notice = afterLogin('otp', response, { claiming: claiming || Boolean(response.claimedReward), outcome });
-      if (reward) await reloadAfterReward(notice);
+      if (reward) {
+        rememberDraw(response.user);
+        await reloadAfterReward(notice);
+      }
     }
   } catch (error) { ui.set('authStatus', errorText(error)); }
   finally { busy = false; render(); }
@@ -613,6 +766,10 @@ async function telegram(bind) {
   } catch (error) { showStatus(errorText(error)); }
   finally { busy = false; render(); }
 }
-$('tgLogin').addEventListener('click', () => void telegram(false));
+$('tgLogin').addEventListener('click', () => {
+  if (!ready || busy || flow.state.token || flow.state.pending) return;
+  if (allowAutoLogin && !flow.state.guestAllowed) return init();
+  return telegram(false);
+});
 $('connectTg').addEventListener('click', () => void telegram(true));
 void init();

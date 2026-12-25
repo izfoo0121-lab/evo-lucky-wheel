@@ -123,6 +123,7 @@ export interface AgentRow {
 export interface JwtClaims {
   sub: string;
   role: 'user' | 'agent' | 'salesman';
+  purchaseTelegramId?: string;
   salesmanVersion?: number;
   iat: number;
   exp: number;

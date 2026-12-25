@@ -334,7 +334,7 @@ export async function verifyOtpAndLogin(
   };
 }
 
-async function loginBoundTelegram(env: Env, tgUser: VerifiedTelegramUser) {
+async function loginBoundTelegram(env: Env, tgUser: VerifiedTelegramUser, preferPurchase = false) {
   const user = await env.DB.prepare('SELECT * FROM users WHERE telegram_id = ?')
     .bind(tgUser.id).first<UserRow>();
   // Preserve legacy Telegram-only accounts for manual reconciliation.
@@ -344,14 +344,18 @@ async function loginBoundTelegram(env: Env, tgUser: VerifiedTelegramUser) {
     throw new AppError(403, 'USER_SUSPENDED', 'Account is suspended');
   }
 
-  const token = await signJwt({ sub: user.id, role: 'user' }, env.JWT_SECRET);
-  return { token, user: await sanitizeUser(user) };
+  // Only the verified Mini App entry can request this session-specific pool order.
+  const token = await signJwt({
+    sub: user.id, role: 'user', purchaseTelegramId: preferPurchase ? tgUser.id : undefined,
+  }, env.JWT_SECRET);
+  return { token, user: await sanitizeUser(user), preferPurchase: preferPurchase || undefined };
 }
 
 export async function loginWithTelegramMiniApp(
   env: Env,
   input: {
     initData?: string;
+    preferPurchase?: boolean;
     mockUserId?: string;
     mockUsername?: string;
     refCode?: string;
@@ -381,7 +385,7 @@ export async function loginWithTelegramMiniApp(
     throw new AppError(401, 'INVALID_TG_INIT_DATA', 'Telegram initData signature verification failed');
   }
 
-  return loginBoundTelegram(env, tgUser);
+  return loginBoundTelegram(env, tgUser, Boolean(input.initData) && input.preferPurchase === true);
 }
 
 export async function loginWithTelegramWidget(

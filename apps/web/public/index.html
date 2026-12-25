@@ -32,6 +32,14 @@
         <div class="play">
           <h1 id="wheelTitle">Putar dan menang!</h1>
           <p class="pitch">Putar dahulu. Sahkan telefon untuk tuntut hadiah.</p>
+          <div id="wheelAccount" hidden>
+            <div class="wheel-identity">
+              <span>Ahli semasa</span>
+              <strong id="wheelMember"></strong>
+              <span id="wheelPhone"></span>
+            </div>
+            <button id="wheelSwitchBtn" type="button" class="btn">Tukar akaun</button>
+          </div>
           <div class="wheel-stage">
             <svg class="confetti" viewBox="0 0 440 388" fill="none" aria-hidden="true">
   <defs><path id="spark" d="M0-16Q1-2 13 0Q1 2 0 16Q-1 2-13 0Q-1-2 0-16"/></defs>
@@ -50,12 +58,16 @@
             </svg>
           </div>
           <div class="balance">
-            <span id="poolName"></span>
+            <span class="wheel-pool"><span id="poolName"></span><span id="poolBalance" hidden></span></span>
             <span id="ticketBadge"><svg width="21" height="20" viewBox="0 0 24 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 4h20v4a3 3 0 0 0 0 6v4H2v-4a3 3 0 0 0 0-6zM15 4v14" stroke-dasharray="64 0 3 2"/></svg>Baki putaran: <strong id="ticketCount">—</strong></span>
           </div>
           <button id="spinBtn" class="btn btn-primary btn-block" disabled>Putar sekarang</button>
           <button id="nextWheelBtn" type="button" class="btn btn-primary btn-block" hidden>Lihat roda seterusnya</button>
           <p id="drawResult" role="status" aria-live="polite"></p>
+          <div id="winActions" hidden>
+            <button id="resultVouchers" type="button" class="btn" hidden>Baucar saya</button>
+            <button id="spinAgainBtn" type="button" class="btn" disabled hidden>Putar lagi</button>
+          </div>
         <div id="pendingClaimCard" class="card hidden">
           <h2>Satu langkah lagi</h2>
           <p id="pendingClaimText" class="muted"></p>

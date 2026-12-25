@@ -99,8 +99,8 @@ test('staging OTP rechecks membership, provider isolation, expiration and attemp
 test('owner OTP preserves a guest prize and credits the original seller only once', async t => {
   const s = setup(t);
   s.sqlite.exec("INSERT INTO salesmen(id,name,code,created_at) VALUES ('a','Ana','ANA',1),('b','Ben','BEN',1)");
-  const guest = await app.request('/api/wheel/guest-spin', {
-    method: 'POST', body: JSON.stringify({ preview:await wheelPreview(s.env), guestFingerprint: 'staging-trial', salesCode: 'ANA' }),
+  const guest = await app.request('/api/wheel/v2/guest-spin', {
+    method: 'POST', body: JSON.stringify({ guestRevision:1, preview:await wheelPreview(s.env), guestFingerprint: 'staging-trial', salesCode: 'ANA' }),
   }, s.env);
   assert.equal(guest.status, 200);
   const trial = await guest.json() as any;

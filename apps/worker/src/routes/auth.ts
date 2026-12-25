@@ -89,6 +89,7 @@ authRoutes.post('/otp/verify', async (c) => {
 authRoutes.post('/telegram/miniapp', async (c) => {
   const body = await c.req.json<{
     initData?: string;
+    preferPurchase?: boolean;
     mockUserId?: string;
     mockUsername?: string;
     refCode?: string;

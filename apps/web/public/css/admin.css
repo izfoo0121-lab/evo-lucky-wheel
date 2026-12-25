@@ -24,6 +24,25 @@
 #poolPanel .pool-row input:read-only[type=number] { opacity:.7 }
 #controlLabel { font-weight:700;color:#8d131f }
 
+#draftPanel summary {cursor:pointer;font-size:19px;font-weight:700}
+#draftPanel summary small {color:#811321;font-size:14px;font-weight:500;margin-left:6px}
+#draftEditor {border:0;padding:0;margin:0;min-width:0}
+#draftEditor .actions {margin:18px 0}
+#draftEditor .btn {min-height:44px}
+#draftItems fieldset {min-width:0;padding:16px;margin:20px 0;border:1px solid var(--border);border-radius:12px}
+#draftItems legend {font-weight:700;color:#811321}
+#draftItems .draft-row {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;align-items:end}
+#draftItems label {font-size:14px;min-width:0}
+#draftItems .input {margin-top:6px;min-width:0}
+#poolPanel .pool-notice {border-left:3px solid #8d131f;padding:10px 14px;background:#f8f4f3;color:#70121b}
+#poolPanel .coupon-name {grid-column:1/-1}
+@media(max-width:520px){
+ #draftPanel summary small {display:block;margin:5px 0 0}
+ #draftItems fieldset {padding:12px}
+ #draftItems .draft-row {grid-template-columns:repeat(2,minmax(0,1fr))}
+ #draftItems .draft-wide,#draftItems .btn {grid-column:1/-1}
+}
+
 #usesRows td { min-width:112px; overflow-wrap:anywhere }
 #usesRows button { display:block; margin-top:6px; font-size:13px }
 #usesSearch label { flex:1; min-width:130px }

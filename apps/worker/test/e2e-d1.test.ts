@@ -39,8 +39,8 @@ test('Full E2E MVP flow: guest spin -> OTP verify & claim -> tasks -> agent rede
   assert.equal(health.json.ok, true);
 
   // 2. Guest trial spin ("先试玩转盘，领奖再验证")
-  const gSpin = await req(env, 'POST', '/api/wheel/guest-spin', {
-    preview:await wheelPreview(env), guestFingerprint: 'gfp_test_visitor_001',
+  const gSpin = await req(env, 'POST', '/api/wheel/v2/guest-spin', {
+    guestRevision:1, preview:await wheelPreview(env), guestFingerprint: 'gfp_test_visitor_001',
     refCode: 'DEMO888',
     utmSource: 'whatsapp',
   });
