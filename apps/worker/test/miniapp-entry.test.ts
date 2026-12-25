@@ -388,6 +388,50 @@ test('bound Mini App starts on the purchase wheel with no guest or automatic spe
   }
 });
 
+test('Mini App shows the signed-in identity and displayed pool without enabling H5-only actions',async()=>{
+  const page=await launch('?view=wheel',{telegram:true,login:autoMember,prizes:menus});
+  const {el}=page;
+  const initial=[...page.calls];
+  for(const [lang,pool,balance] of [
+    ['ms','Roda pembelian','Baki roda ini: 1'],
+    ['zh','购买奖池','本池剩余 1 次'],
+    ['en','Purchase wheel','Spins in this pool: 1'],
+  ]){
+    page.language(lang);
+    assert.equal(el('wheelAccount').hidden,false);
+    assert.equal(el('wheelMember').textContent,user.referralCode);
+    assert.equal(el('wheelPhone').textContent,'•••• '+user.phoneE164.slice(-4));
+    assert.equal(el('poolName').textContent,pool);
+    assert.equal(el('poolBalance').hidden,false);
+    assert.equal(el('poolBalance').textContent,balance);
+    assert.equal(el('ticketCount').textContent,'2');
+    assert.equal(el('wheelSwitchBtn').hidden,true);
+    assert.equal(el('winActions').hidden,true);
+    assert.equal(el('spinAgainBtn').hidden,true);
+    assert.equal(el('spinBtn').disabled,false);
+  }
+  assert.deepEqual(page.calls,initial);
+  assert.ok(!initial.some(path=>path.endsWith('spin')));
+  await el('spinBtn').onclick();
+  assert.equal(el('nextWheelBtn').hidden,false);
+  assert.equal(el('poolName').textContent,'Purchase wheel');
+  assert.equal(el('poolBalance').textContent,'Spins in this pool: 0');
+  el('nextWheelBtn').onclick();
+  assert.equal(el('poolName').textContent,'Welcome wheel');
+  assert.equal(el('poolBalance').textContent,'Spins in this pool: 1');
+  assert.equal(page.calls.filter(path=>path.endsWith('spin')).length,1);
+});
+
+test('Mini App guest and failed automatic login do not expose a cached H5 member',async()=>{
+  for(const login of [undefined,async()=>{throw new Error('offline')}]){
+    const {el}=await launch('',{telegram:true,signedIn:true,login,prizes:menus});
+    assert.equal(el('wheelAccount').hidden,true);
+    assert.equal(el('wheelMember').textContent,'');
+    assert.equal(el('wheelPhone').textContent,'');
+    assert.equal(el('poolBalance').hidden,true);
+  }
+});
+
 test('identity lookup gates fast taps and duplicate initialization before a purchase-only preview',async()=>{
   let get!:(id:string)=>any, calls!:string[];
   const pending=Promise.withResolvers<object>();
@@ -398,6 +442,9 @@ test('identity lookup gates fast taps and duplicate initialization before a purc
   assert.equal(get('wheelPanel').hidden,true);
   assert.equal(get('tgLogin').hidden,true);
   assert.equal(get('ticketCount').textContent,'—');
+  assert.equal(get('wheelAccount').hidden,true);
+  assert.equal(get('wheelMember').textContent,'');
+  assert.equal(get('wheelPhone').textContent,'');
   await get('spinBtn').onclick();
   void get('retryInitBtn').onclick();
   get('window').onfocus();
@@ -484,6 +531,7 @@ test('an unresolved Mini App guest OTP and an uncertain member spin have priorit
 test('expired or deliberately signed out Mini App sessions do not spend a guest trial',async()=>{
   for(const profileError of [401,undefined] as const){
     const page=await launch('?view=member',{telegram:true,prizes:menus,login:autoMember,profileError});
+    assert.equal(page.el('wheelMember').textContent,user.referralCode);
     if(profileError) {
       page.el('window').onfocus();
       await new Promise<void>(r=>setImmediate(r));
@@ -497,6 +545,9 @@ test('expired or deliberately signed out Mini App sessions do not spend a guest 
     await page.el('spinBtn').onclick();
     assert.ok(!page.calls.some(p=>p.endsWith('spin')));
     assert.equal(page.calls.filter(p=>p.endsWith('/miniapp')).length,1);
+    assert.equal(page.el('wheelAccount').hidden,true);
+    assert.equal(page.el('wheelMember').textContent,'');
+    assert.equal(page.el('wheelPhone').textContent,'');
   }
 });
 

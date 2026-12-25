@@ -202,22 +202,27 @@ const spinLabels = {
   legacy: ['Guna 1 putaran terdahulu', 'Putar lagi\n1 putaran terdahulu'],
 };
 function renderMemberActions(user, recovering) {
-  const member = !miniApp && ready && flow.state.complete && user;
+  const account = ready && flow.state.complete && user;
   const play = document.querySelector('.play');
+  play.classList.toggle('mini-member', Boolean(miniApp && account));
+  $('wheelAccount').hidden = !account;
+  $('wheelMember').textContent = account ? account.referralCode || '' : '';
+  $('wheelPhone').textContent = account ? '•••• ' + account.phoneE164.slice(-4) : '';
+  const count = !account ? 0 : selectedPool === 'welcome' ? Number(account.introAvailable && !account.pendingGuestReward)
+    : selectedPool === 'purchase' ? account.purchaseTickets : account.legacyTickets;
+  $('poolBalance').hidden = !account || Boolean(recoveredUserId);
+  ui.set('poolBalance', account ? message('Baki roda ini: {0}', count) : '');
+
+  // Share the signed-in identity, but keep H5 controls separate from Mini App actions.
+  const member = !miniApp && account;
   play.classList.toggle('h5-member', Boolean(member));
-  $('wheelAccount').hidden = !member;
-  $('wheelMember').textContent = member ? member.referralCode || '' : '';
-  $('wheelPhone').textContent = member ? '•••• ' + member.phoneE164.slice(-4) : '';
+  $('wheelSwitchBtn').hidden = miniApp;
   $('wheelSwitchBtn').disabled = !member || busy;
   const preview = !$('nextWheelBtn').hidden;
   const receipt = Boolean(member && (winningUserId || recoveredUserId));
   const again = Boolean(member && lastDrawMember === member.id && !recovering &&
     !member.pendingGuestReward && !preview && wheelReady && member.spinTickets > 0);
   const spin = $('spinBtn');
-  const count = !member ? 0 : selectedPool === 'welcome' ? Number(member.introAvailable && !member.pendingGuestReward)
-    : selectedPool === 'purchase' ? member.purchaseTickets : member.legacyTickets;
-  $('poolBalance').hidden = !member || Boolean(recoveredUserId);
-  ui.set('poolBalance', member ? message('Baki roda ini: {0}', count) : '');
   if (member && !spin.disabled && !recovering && !preview) ui.set('spinBtn', spinLabels[selectedPool][0]);
   if (again || (receipt && !recovering)) {
     spin.hidden = true;

@@ -208,7 +208,7 @@ body.wheel-screen {background-color:#65050b;background-image:radial-gradient(ell
 .guest-receipt .balance,.recovered-result .balance {justify-content:center;margin-top:10px}
 @media(max-width:800px){.recovered-result #wheelTitle {order:-2}}
 
-/* H5 only. Keep account and ticket source next to the decision to spend. */
+/* Show the active member and ticket source before a spin. */
 #wheelAccount {
   grid-row:3;display:flex;align-items:center;justify-content:space-between;
   box-sizing:border-box;width:100%;min-width:0;gap:10px;padding:10px 12px;
@@ -218,6 +218,8 @@ body.wheel-screen {background-color:#65050b;background-image:radial-gradient(ell
 .wheel-identity>span:first-child {width:100%;font-size:13px;color:#ffdfbe}
 #wheelMember {font-size:19px;letter-spacing:.045em;overflow-wrap:anywhere}
 #wheelPhone {font-size:15px;white-space:nowrap;color:#fff0ea}
+.mini-member .wheel-identity {flex:1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.mini-member #wheelPhone {grid-area:1/2/3/3;font-variant-numeric:tabular-nums}
 #wheelSwitchBtn,#resultVouchers {color:white;background:#580611;border:1px solid #ffffff87}
 #wheelSwitchBtn {flex:none;min-height:44px;font-size:14px;padding:9px 12px}
 #wheelSwitchBtn:not(:disabled):hover,#resultVouchers:not(:disabled):hover {background:#8c101d}
@@ -245,21 +247,29 @@ body.wheel-screen {background-color:#65050b;background-image:radial-gradient(ell
   .play.h5-member #wheelTitle {grid-column:1}
 }
 .play.h5-member:not(.member-result) #winActions {margin-top:8px}
-.play.h5-member .balance {margin-top:16px}
+.play.mini-member .balance,.play.h5-member .balance {margin-top:16px}
 @media(max-width:800px){
   #wheelAccount {margin-top:12px}
   #winActions {align-self:center;gap:8px}
   #winActions .btn {padding:10px 9px}
   .play.h5-member #spinBtn,.play.member-result #drawResult {min-height:68px}
   .play.h5-member #spinBtn {font-size:16px;padding:9px 12px}
-  .play.h5-member {padding-top:14px}
-  .play.h5-member .balance {margin-top:6px}
-  .play.h5-member #wheelTitle {font-size:clamp(24px,7vw,32px)}
+  .play.mini-member,.play.h5-member {padding-top:14px}
+  .play.mini-member .balance,.play.h5-member .balance {margin-top:6px}
+  .play.mini-member #wheelTitle,.play.h5-member #wheelTitle {font-size:clamp(24px,7vw,32px)}
   #wheelAccount {padding:7px 10px}
   #wheelMember {font-size:16px}
   #wheelPhone {font-size:14px}
   .wheel-identity {column-gap:6px}
   #wheelSwitchBtn {padding-inline:10px}
   #ticketBadge {gap:3px}
-  .play.h5-member .wheel-stage {width:min(100%,390px,43vh);width:min(100%,390px,43svh);margin-top:10px}
+  .play.mini-member .wheel-stage,.play.h5-member .wheel-stage {width:min(100%,390px,43vh);width:min(100%,390px,43svh);margin-top:10px}
+}
+@media(max-width:800px) and (max-height:620px){
+  .play.mini-member {padding-top:8px}
+  .mini-member #wheelAccount {margin-top:8px}
+  .mini-member .wheel-identity {display:flex}
+  .mini-member .wheel-identity>span:first-child {width:auto}
+  .mini-member #wheelPhone {margin-inline-start:auto}
+  .play.mini-member .wheel-stage {margin-block:6px 4px}
 }
