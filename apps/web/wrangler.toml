@@ -1,0 +1,6 @@
+name = "tg-growth-web"
+compatibility_date = "2024-11-01"
+pages_build_output_dir = "./public"
+
+[vars]
+API_ORIGIN = "http://127.0.0.1:8787"

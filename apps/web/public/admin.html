@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>运营管理</title><link rel="stylesheet" href="/css/app.css" /><link rel="stylesheet" href="/css/club.css"><link rel="stylesheet" href="/css/admin.css"></head>
+<body><main class="admin-shell">
+<header class="admin-header"><img class="club-logo" src="/luffman-evo.jpg" alt="Luffman EVO" width="154" height="70"><div><h1>运营管理</h1><p class="muted">按新用户首次完成手机号验证统计 · 奖励由老板人工处理</p></div><a href="/" class="muted">活动首页</a></header>
+<p id="status" role="status" aria-live="polite"></p>
+<section id="loginPanel" class="card"><h2>老板登录</h2><form id="loginForm" class="stack"><label for="adminKey">管理密钥 ADMIN_API_KEY</label><input id="adminKey" class="input" type="password" required autocomplete="off"><p class="muted">密钥仅在本页内存中使用，刷新或退出后需重新输入。</p><button class="btn btn-primary" type="submit">登录管理后台</button></form></section>
+<div id="dashboard" hidden>
+<nav class="workspace-nav" aria-label="快捷操作"><a href="#poolPanel">奖品预算</a><a href="#teamPanel">销售员</a><a href="#historyPanel">发放记录</a><a href="#reviewPanel">核销对账</a></nav>
+
+<div class="admin-toolbar" id="overview"><div class="stat-box"><div id="totalVerified" class="stat-val">0</div><div class="stat-label">累计有效注册</div></div><div class="stat-box"><div id="salesCount" class="stat-val">0</div><div class="stat-label">销售员人数</div></div><button id="refreshBtn" class="btn btn-ghost">刷新数据</button><button id="logoutBtn" class="btn btn-ghost">退出</button></div>
+<details id="poolPanel" class="card">
+  <summary>奖品与预算 <small>欢迎奖池 · 购买奖池</small></summary>
+  <fieldset id="guestGate" hidden>
+    <legend>新游客试玩 · 更新与回滚</legend>
+    <p class="muted">仅暂停新建游客试玩，已有奖品仍可按原条件领取，会员抽奖不受此开关影响。恢复试玩前请确认版本兼容。全局暂停和奖池规则仍然生效。</p>
+    <div class="admin-toolbar">
+      <button type="button" class="btn btn-ghost" id="readGuestGate">查询试玩开关</button>
+      <button type="button" class="btn btn-primary" id="toggleGuestGate" disabled>切换试玩开关</button>
+    </div>
+    <p role="status" id="guestGateStatus"></p>
+  </fieldset>
+  <fieldset id="voucherSettings" hidden>
+    <legend>优惠券动态码</legend>
+    <p class="muted">暂停出码将同时停止核销。此开关独立于抽奖暂停，修改设置会使已生成的动态码失效。</p>
+    <div class="admin-toolbar">
+      <label><input type="checkbox" id="voucherEnabled"> 允许顾客出码</label>
+      <label>有效秒数（30–300）<input class="input" type="number" id="voucherTtl" min="30" max="300" step="1" required></label>
+      <button type="button" class="btn btn-ghost" id="saveVoucherSettings">保存出码设置</button>
+    </div>
+    <p id="voucherSettingsStatus" role="status"></p>
+  </fieldset>
+  <fieldset id="clubControl" hidden>
+    <legend id="controlLabel">全局规则</legend>
+    <div class="admin-toolbar">
+      <label><input type="checkbox" id="legacy_enabled"> 开放历史次数</label>
+      <label><input type="checkbox" id="purchase_first"> 优先使用购买次数</label>
+      <button type="button" class="btn btn-ghost" id="saveControl">保存全局规则</button>
+      <button type="button" class="btn btn-primary" id="pauseClub"></button>
+    </div>
+    <p class="muted">默认先用欢迎次数，再用购买次数，最后用历史次数。不可抽的奖池自动跳过。全局暂停只阻止新抽奖，已预留的奖仍能领取。</p>
+    <div class="actions"><select class="input" id="controlHistory" aria-label="历史全局规则"></select>
+    <button type="button" id="restoreControl" class="btn btn-ghost">恢复全局规则</button></div>
+    <p role="status" id="controlStatus"></p>
+  </fieldset>
+  <div class="admin-toolbar">
+    <select class="input" id="poolChoice" aria-label="选择奖池">
+      <option value="WELCOME">欢迎奖池</option><option value="PURCHASE">购买奖池</option>
+    </select>
+    <button type="button" class="btn btn-ghost" id="reloadPool">读取最新配置</button>
+  </div>
+  <p id="poolStatus" role="status"></p>
+  <form id="poolForm" hidden>
+    <fieldset id="poolEditor">
+      <div class="pool-limit">
+        <label>每日上限 (RM)<input class="input" type="number" id="poolDaily" min=".01" max="1000000" step=".01" required></label>
+        <label>每月上限 (RM)<input class="input" type="number" id="poolMonthly" min=".01" max="1000000" step=".01" required></label>
+        <label><input type="checkbox" id="poolEnabled"> 开放抽奖</label>
+      </div>
+      <div class="pool-limit">
+        <label>开始日（含）<input type="date" class="input" id="poolStart"></label>
+        <label>结束日（含）<input type="date" class="input" id="poolEnd"></label>
+        <label>单奖上限 RM<input id="poolMax" class="input" type="number" min=".01" step=".01" max="1000000" required></label>
+      </div>
+      <p class="muted">活动按马来西亚日期开放，留空不限。生效延迟填 0 表示领券即生效，填 1 表示次日零时生效。有效天数从生效时间起算。</p>
+      <p id="poolRules" class="muted"></p>
+      <p class="pool-notice">正式奖池只发固定金额优惠券。自定义名称会在顾客的中奖结果和优惠券上显示，不改变发券面额、预算或使用条件。留空沿用面额显示。名称不要填写金额、折扣比例或额外承诺。</p>
+      <p class="muted">每条 EVO 为 10 包。允许叠加仅指普通折扣。使用条件随奖品版本保存，已发优惠券沿用原条款。</p>
+      <div id="poolItems"></div>
+      <button type="button" class="btn btn-ghost" id="poolAdd">＋ 添加面额</button>
+      <p id="poolEstimate" aria-live="polite"></p>
+      <p class="muted">启用项权重合计须为 100。预算按马来西亚时间统计，含待领取的预留面值。库存或预算不足的奖项退出抽选，其余按权重重新分配。没有可抽奖项时暂停抽奖，保留次数。</p>
+      <p class="muted">库存上限留空不限，填 0 停发。调整库存独立保存。发布和恢复均沿用最新库存上限及已占用的库存、预算。已发券和已锁定的体验奖不变。</p>
+      <button type="submit" class="btn btn-primary">发布此奖池配置</button>
+      <h3>恢复奖池配置</h3>
+      <div class="actions"><select id="poolHistory" class="input" aria-label="奖池历史版本"></select>
+      <button class="btn btn-ghost" type="button" id="restorePool">恢复为新版本</button></div>
+    </fieldset>
+  </form>
+</details>
+<details id="draftPanel" class="card" hidden>
+  <summary>其他奖品草稿 <small>仅老板可见 · 不参与抽奖</small></summary>
+  <p class="muted">先记录商品、百分比优惠或其他奖品的构想。保存草稿不会发布到奖池、占用库存或预算，也不会发券、发货或开放兑换。</p>
+  <p class="muted">除名称外均可留空，表示待定。拟定权重仅供讨论，不是实际中奖率。领取方式只作记录。</p>
+  <button id="reloadDrafts" type="button" class="btn btn-ghost">读取最新草稿</button>
+  <form id="draftForm" hidden autocomplete="off">
+    <fieldset id="draftEditor">
+      <div id="draftItems"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="addProduct">＋ 商品</button>
+        <button type="button" class="btn btn-ghost" id="addPercent">＋ 百分比优惠</button>
+        <button type="button" class="btn btn-ghost" id="addOther">＋ 其他奖品</button>
+      </div>
+      <button type="submit" class="btn btn-primary" id="saveDrafts">保存全部草稿</button>
+    </fieldset>
+  </form>
+  <p id="draftStatus" role="status"></p>
+</details>
+<section id="testOtpPanel" class="card" hidden>
+  <h2>内部测试验证码</h2>
+  <p class="muted">仅限 Staging 白名单。核对测试员身份和申请编号后再提供验证码，系统不会发送短信。</p>
+  <form id="testOtpForm" class="stack" autocomplete="off">
+    <label for="testPhone">测试手机号（含国家区号）</label>
+    <input id="testPhone" class="input" type="tel" required maxlength="24" />
+    <button class="btn btn-ghost" type="submit">查看最新测试码</button>
+  </form>
+  <p id="testOtpResult" role="status"></p>
+</section>
+
+<section class="card" id="teamPanel"><h2>新增销售员</h2><form id="createForm" class="create-grid"><div><label for="salesName">姓名</label><input id="salesName" class="input" required maxlength="80" placeholder="例如：小陈"></div><div><label for="salesCode">专属代码（可选）</label><input id="salesCode" class="input" minlength="3" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" placeholder="留空自动生成"><small class="muted">3–32 位字母、数字、下划线或连字符</small></div><button class="btn btn-primary" type="submit">创建销售员</button></form></section>
+<section class="card"><h2>销售员与邀请链接</h2><p class="muted">停用后不再记录新的有效注册，历史记录保留。此处不自动发放奖金。</p><div class="table-wrap"><table><thead><tr><th>姓名 / 代码</th><th>状态</th><th>有效注册</th><th>操作</th></tr></thead><tbody id="salesRows"></tbody></table></div><p id="emptySales" hidden>还没有销售员，请先创建。</p></section>
+<section id="detailsPanel" class="card" hidden><div class="admin-header"><h2 id="detailsTitle">注册明细</h2><button id="closeDetailsBtn" class="btn btn-ghost">关闭明细</button></div><p id="detailsSummary" class="muted"></p><div class="table-wrap"><table><thead><tr><th>用户标识</th><th>手机号（已脱敏）</th><th>验证时间</th></tr></thead><tbody id="detailRows"></tbody></table></div><p id="emptyDetails" hidden>暂无有效注册记录。</p><div class="admin-toolbar"><button id="previousBtn" class="btn btn-ghost">上一页</button><span id="pageLabel"></span><button id="nextBtn" class="btn btn-ghost">下一页</button></div></section>
+<section id="accessPanel" class="card" hidden><h2 id="accessTitle">业务员登录与发券额度</h2><p id="accessSummary" class="muted"></p><form id="accessForm" class="create-grid"><div><label for="dailyLimit">每日上限（新加坡时间）</label><input id="dailyLimit" class="input" type="number" min="0" max="1000000" step="1" required></div><div><label for="totalLimit">累计上限</label><input id="totalLimit" class="input" type="number" min="0" max="1000000" step="1" required></div><div><label for="salesPassword">首次密码 / 重置密码</label><input id="salesPassword" class="input" type="password" minlength="12" maxlength="128" autocomplete="new-password"><small class="muted">12–128 位；已开通时留空保留原密码。重置后旧登录失效。</small></div><button id="saveAccessBtn" class="btn btn-primary">保存权限与额度</button></form><p class="muted">额度为 0 时无法发券；累计上限包含历史已发数量。请通过安全方式单独交付密码。业务员入口：<a href="/salesman">/salesman</a></p><button id="closeAccessBtn" class="btn btn-ghost">关闭设置</button></section>
+<section class="card" id="historyPanel"><h2>购买发券记录</h2><p class="muted">每笔购买 1 次机会；不改变获客统计。当前为待核对记录，AutoCount 自动核对尚未启用。</p><div class="admin-toolbar"><label for="grantFilter">业务员</label><select id="grantFilter" class="input"><option value="">全部业务员</option></select><button id="refreshGrantsBtn" class="btn btn-ghost">刷新发券记录</button></div><p id="grantsSummary" role="status"></p><div class="table-wrap"><table><thead><tr><th>时间</th><th>业务员</th><th>会员 / 手机</th><th>单据 / 数量</th><th>机会 / 核对状态</th></tr></thead><tbody id="allGrantRows"></tbody></table></div><div class="admin-toolbar"><button id="grantPreviousBtn" class="btn btn-ghost">上一页</button><span id="grantPageLabel"></span><button id="grantNextBtn" class="btn btn-ghost">下一页</button></div></section>
+<section class="card" id="reviewPanel">
+  <h2>优惠券核销管理</h2><p class="muted">与 AutoCount 手动核对。标记异常不会退券或更改交易金额。</p>
+  <form class="admin-toolbar" id="usesSearch">
+    <label>销售员<select class="input" id="usesSeller"></select></label><label>单据编号<input class="input" id="usesInvoice" maxlength="80" placeholder="完整编号"></label>
+    <label>对账状态<select class="input" id="usesFilter"><option value="">全部</option><option value="PENDING">待对账</option><option value="MATCHED">已核对</option><option value="FLAGGED">异常</option></select></label>
+    <button class="btn btn-ghost">查询 / 刷新</button>
+  </form>
+  <p id="usesTotal" role="status"></p>
+  <div class="table-wrap"><table><thead><tr><th>时间 / 销售员</th><th>单据 / 核销编号</th><th>会员 / 条数</th><th>用券前 / 抵扣 / 实付</th><th>对账</th></tr></thead><tbody id="usesRows"></tbody></table></div>
+  <div class="admin-toolbar"><button id="usesPrev" class="btn btn-ghost">上一页</button><button id="usesNext" class="btn btn-ghost">下一页</button></div>
+</section>
+</div></main><script type="module" src="/js/staff.js"></script><script type="module" src="/js/admin.js"></script></body></html>

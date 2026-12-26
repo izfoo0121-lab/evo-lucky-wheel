@@ -1,0 +1,1 @@
+# Pages serves agent.html at /agent automatically; an explicit rewrite loops.
