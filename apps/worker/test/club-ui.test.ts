@@ -96,7 +96,9 @@ function wheelFixture() {
     poolNames:{legacy:'legacy'}, drawWheel(){}, showStatus(){}, salesBanner(){},
     salesVisit:{getCode:()=>''}, message:(_:string,label:string)=>label,
     ui:{set(id:string,value:string){$(id).textContent=value;}},
-    matchMedia:()=>({matches:true}), performance:{now:()=>0}, requestAnimationFrame:(fn:Function)=>fn(1),
+    matchMedia:()=>({matches:false}),performance:{now:()=>0},requestAnimationFrame:(fn:Function)=>fn(2200),
+    document:{addEventListener(){},removeEventListener(){}},window:{addEventListener(){},removeEventListener(){}},
+    clearTimeout(){},
     render:()=>state.syncWheel(state.flow.state.user),errorText:()=> 'offline',
     apiRequest:async()=>({legacyPrizes:[{id:'l1',discountCents:100}]}),
     flow:{state:{user},hasUnresolvedSpin:()=>false,spin:async()=>{

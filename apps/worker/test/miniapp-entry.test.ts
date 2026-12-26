@@ -24,6 +24,7 @@ async function launch(search:string, options:{
   reloadPreview?:()=>Promise<object>,profileError?:401|404,reserved?:boolean,suspended?:boolean,
   login?:(request:any)=>Promise<object>, prizes?:object, hash?:string,
   loadPrizes?:()=>Promise<object>, guestStatusError?:number, guestSpinError?:object, previousTrial?:boolean,
+  clock?:ReturnType<typeof motionClock>, reduced?:boolean,
   profile?:typeof user, spin?:()=>Promise<object>, previousMember?:string,
   observe?:(el:(id:string)=>any,calls:string[])=>void
 }={}) {
@@ -45,10 +46,14 @@ async function launch(search:string, options:{
   const el=(id:string):any=>elements[id]??={
     dataset:{},classList:{toggle(name:string,on:boolean){if(name==='hidden')el(id).hidden=on;},
       add(name:string){if(name==='hidden')el(id).hidden=true;},remove(name:string){if(name==='hidden')el(id).hidden=false;}},
+    removeEventListener(event:string,fn:Function){if(this['on'+event]===fn)delete this['on'+event];},
     focus(){},prepend(){},querySelector:el,reset(){},setAttribute(){},
     addEventListener(event:string,fn:Function){this['on'+event]=fn;},
     // Run the real wheel renderer without a graphics backend.
-    getContext(){return new Proxy({}, {get:()=>()=>({addColorStop(){},width:100})});},
+    getContext(){return new Proxy({}, {get:(_,key)=> (...args:any[])=>{
+      if(options.clock && id==='wheelCanvas' && key==='arc' && args[2]===420) options.clock.slice(args[3]);
+      return {addColorStop(){},width:100};
+    }});},
   };
   const calls:string[]=[];
   const requests:any[]=[];
@@ -87,14 +92,20 @@ async function launch(search:string, options:{
   };
   const guards:Function[]=[];
   const ctx={
-    ...customer,...sales,URLSearchParams,crypto,apiRequest,clearTimeout,
-    setTimeout:(fn:Function,ms:number)=>{if(ms===650) guards.push(fn);return 1;},
+    ...customer,...sales,URLSearchParams,crypto,apiRequest,
+    clearTimeout:(id:number)=>options.clock?.clear(id),
+    setTimeout:(fn:Function,ms:number)=>{if(ms===650) guards.push(fn);
+      if(options.clock)return options.clock.timer(fn,ms);
+      if(ms===1000)fn();
+      return 1;},
     location:{search,hash:options.hash??(options.telegram?'#tgWebAppData=start_param%3Dsales_EVO01':'')},
-    matchMedia:()=>({matches:true}),performance,requestAnimationFrame:(frame:Function)=>frame(performance.now()),
+    matchMedia:()=>({matches:options.reduced??true}),performance:{now:()=>options.clock?.now()??0},
+    requestAnimationFrame:(fn:Function)=>options.clock ? options.clock.frame(fn) : fn(2200),
+    cancelAnimationFrame:()=>options.clock?.cancel(),
     window:Object.assign(el('window'),{localStorage,sessionStorage,scrollTo(){}}),
     NodeFilter:{SHOW_TEXT:4},Path2D:class {},
-    document:{getElementById:el,querySelector:el,createElement:el,body:el('body'),addEventListener(){},
-      documentElement:{},createTreeWalker:()=>({nextNode:()=>false})},
+    document:Object.assign(el('document'),{getElementById:el,querySelector:el,createElement:el,body:el('body'),
+      documentElement:{},createTreeWalker:()=>({nextNode:()=>false})}),
     createTurnstileController:()=>({init(){},changeLanguage(){},takeToken:()=>'',finishSubmission(){}}),
     createVouchers:({getToken}:any)=>({close(){},render(){},load(){calls.push('vouchers-'+getToken());}}),
     renderQrSvg(){},
@@ -842,4 +853,134 @@ test('H5 loss of a repeat reply only retries the unresolved key, never a third p
   assert.equal(keys[1],keys[2]);
   assert.equal(p.el('ticketCount').textContent,'0');
   assert.equal(p.el('spinAgainBtn').hidden,true);
+});
+
+function motionClock(){
+  let time=0,id=0,frame:Function|undefined;
+  const timers=new Map<number,{at:number,fn:Function}>();
+  const angles:number[]=[];
+  return {
+    now:()=>time,angles,failPaint:false,
+    slice(angle:number){if(this.failPaint)throw Error('canvas unavailable');angles.push(angle);},
+    timer(fn:Function,ms:number){timers.set(++id,{at:time+ms,fn});return id;},
+    clear(key:number){timers.delete(key);},
+    frame(fn:Function){frame=fn;return 1;},
+    cancel(){frame=undefined;},
+    tick(ms:number){
+      time+=ms;
+      for(const [key,timer] of timers)if(timer.at<=time){timers.delete(key);timer.fn();}
+      const callback=frame;frame=undefined;callback?.(time);
+    },
+  };
+}
+
+const flushDraw=()=>new Promise<void>(resolve=>setImmediate(resolve));
+const quietMenus={...menus,prizes:[{...welcome,id:'other'},welcome],purchasePrizes:[{...purchase,id:'other-paid'},purchase]};
+for(const [locale,progress,result] of [
+  ['ms','Cabutan sedang berlangsung…','Hasil cabutan'],
+  ['zh','正在抽奖…','抽奖结果'],
+  ['en','Drawing your prize…','Draw result'],
+]){
+  test('quiet wheel announces once and shows the selected slice for guest/member, H5/Mini App in '+locale,async()=>{
+    for(const telegram of [false,true])for(const member of [false,true]){
+      const clock=motionClock();
+      const p=await launch(memberLink,{clock,telegram,signedIn:member&&!telegram,profile:paidProfile,
+        login:member?async()=>structuredClone(linked):undefined,prizes:quietMenus,spin:async()=>paidReward(1)});
+      p.language(locale);
+      const {el}=p,changes:string[]=[];
+      const status=el('drawResult');
+      let current=status.textContent;
+      Object.defineProperty(status,'textContent',{get:()=>current,set:value=>{current=value;if(value)changes.push(value);}});
+      clock.angles.length=0;
+      const run=el('spinBtn').onclick();
+      await flushDraw();
+      assert.equal(status.textContent,progress);
+      assert.equal(el('spinBtn').disabled,true);
+      await el('spinBtn').onclick();
+      await el('spinAgainBtn').onclick();
+      clock.tick(999);await flushDraw();
+      assert.deepEqual(changes,[progress]);
+      assert.equal(clock.angles.length,0);
+      clock.tick(1);await run;
+      assert.equal(changes.length,2);
+      assert.ok(current.startsWith(result)&&current.includes(member?'RM 2.00':'RM 1.00'));
+      assert.equal(p.calls.filter(x=>x.endsWith('spin')).length,1);
+      assert.equal(clock.angles.length,2,'only one final paint of the two slices');
+      assert.ok(Math.abs(clock.angles[1]-Math.PI)<1e-7,'second slice centered under pointer');
+      if(!member){
+        assert.equal(el('pendingClaimCard').hidden,false);
+        assert.ok(el('pendingClaimText').textContent.includes('30'));
+        assert.ok(!el('pendingClaimText').textContent.includes('RM'));
+      }
+      p.releaseGuard();
+      assert.equal(changes.length,2);
+    }
+  });
+}
+
+test('standard motion still uses 2200ms and ends on the awarded slice',async()=>{
+  const clock=motionClock();
+  const {el}=await launch('?sales=DEMO1',{prizes:quietMenus,reduced:false,clock});
+  const run=el('spinBtn').onclick();await flushDraw();
+  clock.tick(500);const first=clock.angles.at(-1);
+  clock.tick(1699);await flushDraw();
+  assert.notEqual(clock.angles.at(-1),first);
+  assert.equal(el('spinBtn').disabled,true);
+  assert.equal(el('pendingClaimCard').hidden,true);
+  clock.tick(1);await run;
+  assert.equal(el('pendingClaimCard').hidden,false);
+  assert.match(el('pendingClaimText').textContent,/RM 1.00/);
+  assert.ok(Math.abs(clock.angles.at(-1)!-Math.PI)<1e-7);
+});
+
+test('background, failed paint and missing animation frames release the wheel with a receipt',async()=>{
+  for(const mode of ['quiet-hide','hide','error','quiet-error','lost-frame','pagehide']){
+    const clock=motionClock();
+    const {el,calls}=await launch(memberLink,{signedIn:true,profile:paidProfile,prizes:quietMenus,
+      spin:async()=>paidReward(1),clock,reduced:mode.startsWith('quiet')});
+    const run=el('spinBtn').onclick();await flushDraw();
+    if(mode.endsWith('hide')&&mode!=='pagehide'){
+      el('document').hidden=true;el('document').onvisibilitychange();
+    }else if(mode==='pagehide')el('window').onpagehide();
+    else if(mode.endsWith('error')){clock.failPaint=true;clock.tick(1000);}
+    else clock.tick(2500);
+    await run;
+    assert.match(el('drawResult').textContent,/RM 2.00/);
+    assert.equal(el('ticketCount').textContent,'1');
+    assert.equal(el('resultVouchers').disabled,false);
+    assert.equal(calls.filter(x=>x.endsWith('spin')).length,1);
+    clock.tick(8500);
+    assert.match(el('drawResult').textContent,/RM 2.00/);
+  }
+});
+
+test('quiet wheel counts request time, drops late feedback across sessions and preserves offline recovery',async()=>{
+  for(const mode of ['slow','offline','switch']){
+    const clock=motionClock();
+    let calls=0,resolve!:(v:object)=>void,reject!:(e:Error)=>void;
+    const reply=new Promise<object>((yes,no)=>{resolve=yes;reject=no;});
+    const p=await launch(memberLink,{signedIn:true,profile:paidProfile,prizes:quietMenus,clock,
+      spin:async()=>++calls===1?reply:paidReward(1)});
+    const {el}=p;
+    const run=el('spinBtn').onclick();await flushDraw();
+    clock.tick(mode==='offline'?8000:900);
+    if(mode==='offline'){
+      assert.match(el('drawResult').textContent,/Menunggu/);
+      reject(new TypeError('offline'));await run;
+      assert.equal(el('drawResult').textContent,'');
+      assert.equal(el('spinBtn').disabled,false);
+      assert.match(el('spinBtn').textContent,/Sambung/);
+      await el('spinBtn').onclick();
+      const draws=p.requests.filter(r=>r.path.endsWith('/spin'));
+      assert.equal(draws.length,2);
+      assert.equal(draws[0].headers['Idempotency-Key'],draws[1].headers['Idempotency-Key']);
+      assert.match(el('drawResult').textContent,/RM 2.00/);
+    }else{
+      resolve(paidReward(1));await flushDraw();
+      if(mode==='switch'){p.localStorage.setItem('tgg_user_token','another');el('window').onstorage();}
+      clock.tick(119);await flushDraw();assert.doesNotMatch(el('drawResult').textContent,/RM/);
+      clock.tick(1);await run;
+      assert.equal(el('drawResult').textContent.includes('RM'),mode==='slow');
+    }
+  }
 });

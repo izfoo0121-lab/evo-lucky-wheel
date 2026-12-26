@@ -1,6 +1,6 @@
 import { renderQrSvg } from './qr.js';
 import { createVouchers } from './vouchers.js';
-import { customerLanguage, message } from './customer-i18n.js?v=4';
+import { customerLanguage, message } from './customer-i18n.js?v=5';
 import { apiRequest } from './api.js';
 import { createTurnstileController } from './turnstile.js';
 import { createSalesVisit, createOtpLifecycle } from './sales-attribution.js';
@@ -258,7 +258,7 @@ function render() {
   if (flow.state.pending?.expiresAt) {
     expiryTimer = setTimeout(checkExpiry, Math.max(1, flow.state.pending.expiresAt * 1000 - Date.now()));
   }
-  if (flow.state.trialExpired) {
+  if (flow.state.trialExpired && !drawing) {
     salesBanner();
     ui.set('drawResult', 'Percubaan anda telah tamat tempoh. Cuba lagi atau log masuk dengan nombor telefon.');
   } else if (flow.state.pending?.ownerOnly) {
@@ -289,6 +289,10 @@ function render() {
   const trialBlocked = !token && !pending && guestAllowed && wheelReady && !pools.guestRevision;
   const trialPaused = pausedTrialRecovery();
   const guestIndex = syncGuestDial(ready ? pending : null);
+  const play = document.querySelector('.play');
+  const highlighted = quietResult && ready && (winningUserId || (pending?.prize && !pending.ownerOnly));
+  play.classList.toggle('drawing', drawing && ready);
+  play.classList.toggle('quiet-result', Boolean(highlighted));
   ui.set('ticketSources',complete ? message('Alu-aluan {0} · Pembelian {1} · Terdahulu {2}',
     Number(Boolean(user.introAvailable) && !user.pendingGuestReward),user.purchaseTickets ?? 0,user.legacyTickets ?? 0) : '');
   if (ready) $('retryInitBtn').classList.toggle('hidden', screen === 'auth' || (wheelReady && !(needsLogin && allowAutoLogin) && !trialBlocked && !trialPaused));
@@ -317,7 +321,8 @@ function render() {
   } else if (pending?.uncertain) {
     ui.set('pendingClaimText', 'Keputusan belum dapat disahkan. Muat semula halaman atau minta kod pengesahan baharu untuk nombor asal.');
   } else if (ready && pending) {
-    ui.set('pendingClaimText', message('Keputusan direkodkan: {0}. Sahkan nombor telefon dalam masa 30 minit selepas putaran.', prizeText(pending.prize, guestIndex)));
+    ui.set('pendingClaimText', highlighted ? 'Sahkan nombor telefon dalam masa 30 minit selepas putaran.'
+      : message('Keputusan direkodkan: {0}. Sahkan nombor telefon dalam masa 30 minit selepas putaran.', prizeText(pending.prize, guestIndex)));
   }
   if (complete) {
     const phone = user.phoneE164;
@@ -476,20 +481,51 @@ function drawWheel(){
   });
   drawHub(ctx);
   ctx.restore();
+  $('wheelPanel').classList.remove('dial-unavailable');
 }
-async function animate(index) {
-  const start = angle; const target = wheelTarget(start, index, prizes.length);
-  const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 2200;
+async function animate(index, quiet, clickedAt) {
+  const start = angle, target = wheelTarget(start, index, prizes.length);
   const began = performance.now();
+  // Quiet draws count network time, but leave a short pause after a slow response.
+  const duration = quiet ? Math.max(120, 1000 - (began - clickedAt)) : 2200;
   await new Promise(resolve => {
-    function frame(now) {
-      const t = duration ? Math.min(1, (now - began) / duration) : 1;
-      angle = start + (target - start) * (1 - (1 - t) ** 3); drawWheel();
-      if (t < 1) requestAnimationFrame(frame); else resolve();
+    let done = false, timer, frameId;
+    function finish() {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (frameId != null) cancelAnimationFrame(frameId);
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('pagehide', finish);
+      // A graphics failure must never discard a confirmed prize or leave a stale pointer.
+      if (ready) {
+        angle = target % (Math.PI * 2);
+        try { drawWheel(); }
+        catch { $('wheelPanel').classList.add('dial-unavailable'); }
+      }
+      resolve();
     }
-    requestAnimationFrame(frame);
+    function visibility() {
+      if (document.hidden) finish();
+    }
+    function frame(now) {
+      if (done) return;
+      const t = Math.max(0, (now - began) / duration);
+      if (!ready || t >= 1 || document.hidden) return finish();
+      try {
+        angle = start + (target - start) * (1 - (1 - t) ** 3);
+        drawWheel();
+        frameId = requestAnimationFrame(frame);
+      } catch { finish(); }
+    }
+    if (document.hidden) return finish();
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('pagehide', finish);
+    timer = setTimeout(finish, quiet ? duration : duration + 250);
+    if (!quiet) {
+      try { frameId = requestAnimationFrame(frame); } catch { finish(); }
+    }
   });
-  angle %= Math.PI * 2;
 }
 // Load the guest gate and slices together. An old preview can still serve members.
 function previewPools(data) {
@@ -639,6 +675,8 @@ function switchAccount() {
   ui.set('otpHint', ''); ui.set('authStatus', ''); ui.set('drawResult', '');
   go('wheel'); openAuth();
 }
+let drawing = false;
+let quietResult = false;
 $('spinBtn').addEventListener('click', () => spinFrom('spinBtn'));
 $('spinAgainBtn').onclick = () => spinFrom('spinAgainBtn');
 async function spinFrom(buttonId) {
@@ -650,22 +688,39 @@ async function spinFrom(buttonId) {
     winningUserId = null;
     ui.set('drawResult', '');
   }
+  const recovering = flow.hasUnresolvedSpin();
+  const quiet = !recovering && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const clickedAt = performance.now();
+  quietResult = false;
+  drawing = quiet;
   busy = true; render(); showStatus('');
+  // Only the display changes on a slow request. Keep the lock and original recovery key.
+  let slowTimer;
+  if (quiet) {
+    ui.set('drawResult', 'Cabutan sedang berlangsung…');
+    slowTimer = setTimeout(() => {
+      if (drawing && ready) ui.set('drawResult', 'Menunggu pengesahan keputusan…');
+    }, 8000);
+  }
   try {
-    const recovering = flow.hasUnresolvedSpin();
     const prize = await flow.spin(fingerprint, salesVisit.getCode(), pools[selectedPool]?.[0]?.preview, pools.guestRevision);
     if (!prize) return;
+    if (slowTimer != null) clearTimeout(slowTimer);
     salesBanner();
     const index = flow.state.pending ? guestPrizeIndex(prize) : prizes.findIndex(p => p.id === prize.id);
     if (!recovering && index >= 0) {
-      await animate(index);
-      if (!ready) return;
+      await animate(index, quiet, clickedAt);
+      if (!ready || flow.state.pending?.ownerOnly) return;
+      quietResult = quiet;
       winningUserId = flow.state.user?.id ?? null;
     }
     if (flow.state.complete) rememberDraw(flow.state.user);
     const historical = recovering || index < 0;
     if (historical) recoveredUserId = flow.state.user?.id ?? null;
-    ui.set('drawResult', message(recoveredUserId ? 'Keputusan putaran terakhir: {0}.' : 'Keputusan direkodkan: {0}.', prizeText(prize, index)));
+    drawing = false;
+    const resultLabel = recoveredUserId ? 'Keputusan putaran terakhir: {0}.'
+      : quietResult ? 'Hasil cabutan: {0}' : 'Keputusan direkodkan: {0}.';
+    ui.set('drawResult', message(resultLabel, prizeText(prize, index)));
     if (historical) {
       // Hide the previous pointer even while the preview request is in flight.
       if (recoveredUserId) render();
@@ -689,7 +744,13 @@ async function spinFrom(buttonId) {
       drawWheel();
     }
     showStatus(errorText(error));
-  } finally { busy = false; render(); }
+  } finally {
+    if (slowTimer != null) clearTimeout(slowTimer);
+    if (drawing) ui.set('drawResult', '');
+    drawing = false;
+    busy = false;
+    render();
+  }
 }
 $('sendOtpBtn').addEventListener('click', async () => {
   if (!flow.sessionCurrent()) return render();

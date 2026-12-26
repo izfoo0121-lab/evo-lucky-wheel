@@ -273,3 +273,48 @@ body.wheel-screen {background-color:#65050b;background-image:radial-gradient(ell
   .mini-member #wheelPhone {margin-inline-start:auto}
   .play.mini-member .wheel-stage {margin-block:6px 4px}
 }
+
+/* Keep a single, mounted live region from the first tap through the receipt. */
+#wheelPanel #drawResult:empty {
+  display:block;position:absolute;width:1px;height:1px;overflow:hidden;
+  clip-path:inset(50%);padding:0;margin:0;border:0;
+}
+.dial-unavailable .wheel-stage,.play.drawing #spinBtn {display:none}
+.play.drawing #drawResult,.play.quiet-result #drawResult:not(:empty) {
+  grid-row:5;grid-column:1;width:100%;box-sizing:border-box;min-height:58px;
+  display:flex;align-items:center;justify-content:center;gap:10px;
+  margin:0;padding:12px 14px;border:1px solid #ffdcac;border-radius:16px;
+  overflow-wrap:anywhere;line-height:1.35;text-align:center;
+}
+.play.drawing #drawResult {
+  color:#ffebc9;background:#630b19;font-size:16px;font-weight:650;
+}
+.play.drawing #drawResult::before {
+  content:"";flex:none;width:12px;height:12px;border-radius:50%;
+  background:#ffcf83;box-shadow:0 0 0 4px #ffcf8326;
+}
+.play.quiet-result #drawResult:not(:empty) {
+  background:#fff1ce;color:#761121;font-size:19px;font-weight:800;
+  box-shadow:inset 0 0 0 2px #fff8ea;animation:prize-reveal .18s ease-out;
+}
+@keyframes prize-reveal {from {opacity:.45} to {opacity:1}}
+.play.quiet-result #pendingClaimCard,.play.quiet-result #nextWheelBtn,
+.play.quiet-result #spinBtn {grid-row:6;margin-top:10px}
+.play.quiet-result.pending-claim .pitch {display:block}
+.play.quiet-result #pendingClaimCard {padding:14px 16px}
+.play.quiet-result #pendingClaimCard h2 {font-size:17px}
+.play.quiet-result #pendingClaimCard p {margin:4px 0 12px}
+@media(max-width:800px) {
+  .play.quiet-result #drawResult {order:0}
+  .play.quiet-result #spinBtn,.play.quiet-result #nextWheelBtn,
+  .play.quiet-result #winActions,.play.quiet-result #pendingClaimCard {order:1}
+  .play.h5-member.drawing #drawResult {min-height:68px}
+}
+@media(prefers-reduced-motion:reduce) and (max-width:370px) and (max-height:640px) {
+  #salesBanner {padding:0;margin-top:8px}
+  .play {padding-top:10px}
+  .pitch {margin-top:5px;font-size:14px}
+  .wheel-stage {margin:8px 0 4px;width:min(100%,43vh);width:min(100%,43svh)}
+  .balance {margin:4px 0 9px}
+  .play.quiet-result #drawResult:not(:empty) {font-size:17px;padding-inline:8px}
+}

@@ -140,6 +140,10 @@ const copy = {
   "Percubaan anda telah tamat tempoh. Cuba lagi atau log masuk dengan nombor telefon.": { zh: "体验抽奖结果已过期，请重试或使用手机号登录。", en: "Your trial expired. Try again or log in with your phone." },
   "Status ahli": { zh: "会员信息", en: "Membership" },
   "Tuntut hadiah percubaan dahulu": { zh: "请先领取体验奖品", en: "Claim trial prize first" },
+  "Hasil cabutan: {0}": { zh: "抽奖结果：{0}", en: "Draw result: {0}" },
+  "Cabutan sedang berlangsung…": { zh: "正在抽奖…", en: "Drawing your prize…" },
+  "Menunggu pengesahan keputusan…": { zh: "正在等待结果确认…", en: "Waiting for confirmation…" },
+  "Sahkan nombor telefon dalam masa 30 minit selepas putaran.": { zh: "请在抽奖后 30 分钟内验证手机号。", en: "Verify your phone within 30 minutes of spinning." },
   "Sedang diproses…": { zh: "处理中…", en: "Processing…" },
   "Sambung putaran terakhir": { zh: "继续上一次抽奖", en: "Resume last spin" },
   "Roda tidak tersedia": { zh: "转盘暂不可用", en: "Wheel unavailable" },
@@ -247,7 +251,10 @@ export function customerLanguage(storage, onChange) {
   const dynamic = new Map();
   function set(id, value) {
     dynamic.set(id, value);
-    document.getElementById(id).textContent = text(value);
+    const element = document.getElementById(id);
+    const next = text(value);
+    // A render with identical content must not re-announce a live region.
+    if (element.textContent !== next) element.textContent = next;
   }
   function apply() {
     document.documentElement.lang = locales[language];

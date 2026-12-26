@@ -493,7 +493,9 @@ test('replaying a retired reward keeps only current slices for the next draw', a
     ui:{set:(key:string,label:string)=>{if(key==='drawResult')result.push(label);}},
     message:(_:string,label:string)=>label,prizeText:prizeLabel,salesBanner(){},showStatus(){},
     render(){if(context.selectedPool===null){context.selectedPool='purchase';context.prizes=[...context.pools.purchase];}},
-    matchMedia:()=>({matches:true}),performance:{now:()=>1},requestAnimationFrame:(fn:Function)=>fn(2),
+    matchMedia:()=>({matches:false}),performance:{now:()=>0},requestAnimationFrame:(fn:Function)=>fn(2200),
+    document:{addEventListener(){},removeEventListener(){}},window:{addEventListener(){},removeEventListener(){}},
+    clearTimeout(){},setTimeout(){},
     wheelTarget,drawWheel(){},errorText:(error:Error)=>{throw error;},
   };
   runInNewContext(animation+'\n'+handler,context);
