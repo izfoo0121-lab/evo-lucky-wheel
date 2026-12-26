@@ -16,7 +16,6 @@
     <p class="muted">或手动输入会员编号和六位码</p>
     <label>会员编号<input class="input" id="useMember" maxlength="64" required></label>
     <label>六位动态码<input class="input" id="usePin" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
-    <button class="btn btn-ghost" id="lockBtn">核对并锁券</button>
   </form>
   <form id="useForm" hidden autocomplete="off">
     <strong id="useDetails"></strong><p id="useClock"></p>
@@ -28,14 +27,17 @@
       <p id="useNet"></p>
       <label><input type="checkbox" id="useCheck" required> 已核对会员及手机尾号、单据、条数和优惠条件（含旧券原条款）</label>
     </fieldset>
-    <button class="btn btn-primary" id="useSubmit">确认核销</button>
-    <button type="button" class="btn btn-ghost" id="unlockBtn">放弃并解锁</button>
   </form>
-  <p role="status" id="useStatus"></p>
+  <div id="useStatus" class="action-feedback" role="status" aria-atomic="true"></div>
+  <button type="submit" form="lockForm" class="btn btn-ghost" id="lockBtn">核对并锁券</button>
+  <button type="submit" form="useForm" class="btn btn-primary" id="useSubmit" hidden>确认核销</button>
+  <button type="button" class="btn btn-ghost" id="unlockBtn" hidden>放弃并解锁</button>
 </section>
 <section class="card" id="grantPanel"><h2>发放抽奖机会</h2><form id="lookupForm" class="stack"><label for="memberCode">会员编号</label><input id="memberCode" class="input" required maxlength="80" autocomplete="off"><button id="lookupBtn" class="btn btn-ghost">查询顾客</button></form><p id="customer" aria-live="polite">请顾客出示 EVO 会员编号。</p>
-<form id="grantForm" class="stack"><fieldset id="purchaseFields" disabled><label for="saleReference">AutoCount 单据编号或临时编号</label><div class="admin-toolbar"><input id="saleReference" class="input" required minlength="3" maxlength="80"><button id="temporaryBtn" class="btn btn-ghost" type="button">生成临时编号</button></div><p class="muted">同一笔交易重试时请沿用原编号，方便后续与 AutoCount 对账。</p><label for="purchaseQuantity">购买条数（每单发放 1 次抽奖机会）</label><input id="purchaseQuantity" class="input" type="number" min="1" max="1000000" step="1" value="1" required><label class="confirm-label"><input id="confirmed" type="checkbox" required> 我已核对会员编号、手机号尾号和购买凭证，确认这笔交易尚未发放抽奖机会。</label></fieldset><button id="grantBtn" class="btn btn-primary" disabled>确认购买并发放 1 次抽奖机会</button></form>
-<p id="receipt" role="status" aria-live="polite"></p><button id="nextPurchaseBtn" class="btn btn-ghost" hidden>处理下一单</button></section>
+<form id="grantForm" class="stack"><fieldset id="purchaseFields" disabled><label for="saleReference">AutoCount 单据编号或临时编号</label><div class="admin-toolbar"><input id="saleReference" class="input" required minlength="3" maxlength="80"><button id="temporaryBtn" class="btn btn-ghost" type="button">生成临时编号</button></div><label for="purchaseQuantity">购买条数（每单发放 1 次抽奖机会）</label><input id="purchaseQuantity" class="input" type="number" min="1" max="1000000" step="1" value="1" required><label class="confirm-label"><input id="confirmed" type="checkbox" required> 我已核对会员编号、手机号尾号和购买凭证，确认这笔交易尚未发放抽奖机会。</label></fieldset>
+  <div id="grantStatus" role="status" aria-atomic="true" class="action-feedback">同一笔交易重试时请沿用原编号，方便后续与 AutoCount 对账。</div>
+  <button id="grantBtn" class="btn btn-primary" disabled>确认购买并发放 1 次抽奖机会</button></form>
+<p id="receipt"></p><button id="nextPurchaseBtn" class="btn btn-ghost" hidden>处理下一单</button></section>
 <section class="card" id="historyPanel"><h2>我的发放记录</h2><p id="historyStatus" role="status"></p><div class="table-wrap"><table><thead><tr><th>时间 / 单据编号</th><th>会员编号 / 手机尾号</th><th>购买数量 / 发放次数</th><th>对账状态</th></tr></thead><tbody id="grantRows"></tbody></table></div><div class="admin-toolbar"><button id="previousBtn" class="btn btn-ghost">上一页</button><span id="pageLabel"></span><button id="nextBtn" class="btn btn-ghost">下一页</button></div></section>
 <section class="card" id="reviewPanel">
   <h2>核销记录</h2>

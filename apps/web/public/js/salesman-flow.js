@@ -9,7 +9,7 @@ const messages = {
   INVALID_SALE_REFERENCE: '单据编号须为 3 至 80 个字符，以英文字母或数字开头。可使用空格、下划线、英文句点、斜杠和连字符。',
   INVALID_PURCHASE_QUANTITY: '购买数量须为 1 至 1,000,000 之间的整数。',
   INVOICE_CONFLICT: '单据与核销记录的销售员、会员或条数不符，请核对。',
-  SALE_REFERENCE_EXISTS: '该单据已发放过抽奖机会，请核对发放记录。',
+  SALE_REFERENCE_EXISTS: '这张单据已发放过，本次没有再发。\n不要换单号重发，请核对发放记录。',
   QUOTA_EXCEEDED: '发放额度不足，请刷新额度或联系管理员。',
   RATE_LIMITED: '操作过于频繁，请稍后再试。',
   IDEMPOTENCY_CONFLICT: '本次提交的信息与原记录不一致，请联系管理员核对。',

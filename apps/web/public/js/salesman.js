@@ -1,11 +1,46 @@
-import { setupCheckout, formatClubTime } from './redemptions.js?v=2';
+import { setupCheckout, formatClubTime } from './redemptions.js?v=3';
 import { apiRequest } from './api.js';
-import { createSalesmanFlow, salesmanErrorText } from './salesman-flow.js';
+import { createSalesmanFlow, salesmanErrorText } from './salesman-flow.js?v=2';
 const $ = id => document.getElementById(id);
 const flow = createSalesmanFlow({ api: apiRequest });
 let offset = 0, refreshSequence = 0, lookupBusy = false, loginAttempt = null;
 const limit = 25;
 function status(message, error = false) { $('status').textContent = message; $('status').classList.toggle('error', error); }
+// One live region per operation. Keep the message in the form; never scroll or focus it.
+function feedback(id, text, kind = 'info', anchor) {
+  const node = $(id);
+  const scan = anchor === 'scanVoucher' && kind !== 'locked';
+  node.className = 'action-feedback ' + kind + (scan ? ' scan-note' : '');
+  if (node.textContent !== text) node.textContent = text;
+  if (!node.style) return;
+  node.style.removeProperty('--notice-offset');
+  if (!text || !anchor) return;
+  // A scanner, expanding form or a button near the viewport edge can put the
+  // inline slot off-screen. Only offset this same node until the seller scrolls.
+  requestAnimationFrame(() => {
+    if (node.textContent !== text || !node.offsetHeight) return;
+    const bounds = node.getBoundingClientRect();
+    const view = window.visualViewport;
+    const top = Math.max(view?.offsetTop || 0, document.querySelector('.workspace-nav').getBoundingClientRect().bottom) + 8;
+    const bottom = (view?.offsetTop || 0) + (view?.height || window.innerHeight) - 8;
+    const active = kind === 'locked' ? 'useDetails'
+      : $(anchor).hidden && id === 'useStatus' ? ($('useForm').hidden ? 'lockBtn' : 'useSubmit') : anchor;
+    const button = $(active).getBoundingClientRect();
+    const panel = node.closest('section').getBoundingClientRect();
+    if (panel.bottom < top || panel.top > bottom) return;
+    const beside = button.height && button.bottom > top && button.top < bottom;
+    if (bounds.top >= top && bounds.bottom <= bottom) return;
+    const y = beside && button.bottom + bounds.height + 8 <= bottom
+      ? button.bottom + 8 : (beside ? button.top - bounds.height - 8 : bottom - bounds.height);
+    const offset = Math.max(top, Math.min(y, bottom - bounds.height)) - bounds.top;
+    node.style.setProperty('--notice-offset', offset + 'px');
+  });
+}
+function grantNote(text, kind) { feedback('grantStatus', text, kind, 'grantBtn'); }
+function useNote(text, kind, anchor) { feedback('useStatus', text, kind, anchor); }
+for (const event of ['scroll','resize']) window.addEventListener(event, () => {
+  for (const id of ['useStatus','grantStatus']) $(id).style?.removeProperty('--notice-offset');
+}, {passive:true});
 function render() {
   const s = flow.state;
   $('loginPanel').hidden = Boolean(s.token); $('dashboard').hidden = !s.token;
@@ -14,12 +49,13 @@ function render() {
   $('memberCode').disabled = locked; $('lookupBtn').disabled = locked || lookupBusy;
   $('purchaseFields').disabled = locked || !s.customer;
   $('grantBtn').disabled = s.busy || Boolean(s.receipt) || (!s.pending && !s.customer);
-  $('grantBtn').textContent = s.busy ? '正在发放，请勿关闭页面…' : s.pending ? '用原单据编号重试并查询结果' : '确认购买并发放 1 次抽奖机会';
+  $('grantBtn').textContent = s.pending && !s.busy ? '用原单据编号重试并查询结果' : '确认购买并发放 1 次抽奖机会';
   $('nextPurchaseBtn').hidden = !s.receipt;
-  $('customer').textContent = s.customer ? `请核对会员编号 ${s.customer.memberCode} 和手机号 ${s.customer.maskedPhone}` : '请顾客出示 EVO 会员编号。';
-  if (s.receipt) $('receipt').textContent = `已发放 ${s.receipt.tickets} 次抽奖机会\n单据编号 ${s.receipt.saleReference}\n发放编号 ${s.receipt.id}\n请顾客刷新剩余抽奖次数。`;
+  const customer = s.customer ? `请核对会员编号 ${s.customer.memberCode} 和手机号 ${s.customer.maskedPhone}` : '请顾客出示 EVO 会员编号。';
+  if ($('customer').textContent !== customer) $('customer').textContent = customer;
+  if (s.receipt) $('receipt').textContent = `单据编号 ${s.receipt.saleReference}\n发放编号 ${s.receipt.id}`;
 }
-const checkout=setupCheckout(flow.request,sessionExpired);
+const checkout=setupCheckout(flow.request,sessionExpired,useNote);
 function sessionExpired() {
   logout();
   status('登录已失效，请重新登录。如已提交，请按原单号查核销记录，按时间、会员和条数查发放记录。临时编号不明请联系老板，切勿另开单或重复发放。',true);
@@ -30,6 +66,7 @@ function endLogin() {
 }
 function logout() {
   checkout.reset(); flow.logout(); refreshSequence++; lookupBusy = false; endLogin();
+  grantNote('同一笔交易重试时请沿用原编号，方便后续与 AutoCount 对账。');
   offset = 0; $('password').value = ''; $('grantRows').replaceChildren();
   for (const id of ['receipt','quota','historyStatus','pageLabel']) $(id).textContent = '';
   $('lookupForm').reset(); $('grantForm').reset(); render();
@@ -79,8 +116,11 @@ for (const form of document.querySelectorAll('form')) {
       useCheck:'请确认会员、单据和用券条件。',
       confirmed: '请核对购买凭证并勾选确认框。',
     };
-    if(form.id==='useForm'||form.id==='lockForm') $('useStatus').textContent=hints[first.id]||'请检查输入项。';
-    else status(hints[first.id] || '请检查提示的输入项。', true);
+    const hint = hints[first.id] || '请检查提示的输入项。';
+    if (form.id === 'grantForm') return grantNote(hint, 'error');
+    if (form.id === 'useForm' || form.id === 'lockForm')
+      return useNote(hint, 'error', form.id === 'useForm' ? 'useSubmit' : 'lockBtn');
+    status(hint, true);
     first.focus();
   }, true);
 }
@@ -103,19 +143,34 @@ $('lookupForm').addEventListener('submit', async event => {
 $('temporaryBtn').addEventListener('click', () => {
   $('saleReference').value = `TMP-${crypto.randomUUID().toUpperCase()}`;
   $('confirmed').checked = false;
-  status('请先记下临时编号，保留与正式 AutoCount 单据的对应关系。同一笔购买勿重复发放。');
+  grantNote('请先记下临时编号，保留与正式 AutoCount 单据的对应关系。同一笔购买勿重复发放。');
 });
 for (const id of ['saleReference', 'purchaseQuantity']) $(id).addEventListener('input', () => { $('confirmed').checked = false; });
 $('grantForm').addEventListener('submit', async event => {
   event.preventDefault(); if (flow.state.busy || flow.state.receipt) return;
   if (!flow.state.pending && (!flow.state.customer || !$('confirmed').checked)) return;
   const generation = flow.current(); const payload = { memberCode: flow.state.customer?.memberCode, saleReference: $('saleReference').value.trim().toUpperCase(), purchaseQuantity: Number($('purchaseQuantity').value) };
-  const promise = flow.grant(payload); render(); status('正在确认交易…');
-  try { await promise; if (!flow.isCurrent(generation)) return; render(); status('抽奖机会已发放。'); await refresh(0); }
-  catch (error) { fail(error, generation); if (flow.isCurrent(generation) && flow.state.pending) status(`${salesmanErrorText(error)} 发放结果尚未确认，请保留此页面并用原单据编号重试，切勿另开新单。`, true); }
+  const promise = flow.grant(payload); render();
+  grantNote('正在发放，请勿关闭页面或重复提交。', 'busy');
+  try {
+    await promise;
+    if (!flow.isCurrent(generation)) return;
+    render();
+    grantNote('发放成功 · 已发放 1 次抽奖机会。\n请顾客刷新剩余抽奖次数。', 'success');
+    await refresh(0);
+  } catch (error) {
+    if (!flow.isCurrent(generation)) return;
+    if ([401, 403].includes(error.status)) return fail(error, generation);
+    // A rejection on retry cannot establish what happened on the first attempt.
+    if (flow.state.pending) {
+      grantNote('发放结果尚未确认，请保留此页面。\n用原单据编号重试，不要换单号重发。', 'unknown');
+    } else if (!flow.state.receipt) {
+      grantNote(salesmanErrorText(error), 'error');
+    }
+  }
   finally { if (flow.isCurrent(generation)) render(); }
 });
-$('nextPurchaseBtn').addEventListener('click', () => { flow.newPurchase(); $('lookupForm').reset(); $('grantForm').reset(); $('receipt').textContent = ''; status('请核对下一笔交易。'); render(); });
+$('nextPurchaseBtn').addEventListener('click', () => { flow.newPurchase(); $('lookupForm').reset(); $('grantForm').reset(); $('receipt').textContent = ''; grantNote('请核对下一笔交易。'); render(); });
 $('refreshBtn').addEventListener('click', () => refresh());
 $('previousBtn').addEventListener('click', () => refresh(Math.max(0, offset - limit)));
 $('nextBtn').addEventListener('click', () => refresh(offset + limit));

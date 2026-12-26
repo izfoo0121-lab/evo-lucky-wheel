@@ -126,15 +126,17 @@ test('a mismatched grant never unlocks the next invoice or reports success until
   assert.equal(get('purchaseFields').disabled,true);
   assert.equal(get('grantBtn').disabled,false);
   assert.equal(canLeave(),false);
-  assert.match(get('status').textContent,/尚未确认/);
-  assert.doesNotMatch(get('status').textContent,/INV-OTHER|已发放/);
+  assert.match(get('grantStatus').textContent,/尚未确认.*用原单据编号重试/s);
+  assert.doesNotMatch(get('grantStatus').textContent,/INV-OTHER|已发放/);
+  assert.doesNotMatch(get('status').textContent,/尚未确认|INV-OTHER|已发放/);
   await get('grantForm').onsubmit(submit);
   assert.equal(calls.length,2);
   assert.equal(calls[1].body.saleReference,'INV-001');
   assert.ok(calls[0].headers['Idempotency-Key']);
   assert.deepEqual(calls[0],calls[1]);
   assert.equal(get('nextPurchaseBtn').hidden,false);
-  assert.match(get('receipt').textContent,/已发放 1 次[\s\S]+INV-001/);
+  assert.match(get('grantStatus').textContent,/已发放 1 次/);
+  assert.match(get('receipt').textContent,/单据编号 INV-001[\s\S]+发放编号 g1/);
   assert.equal(canLeave(),true);
 });
 
@@ -188,6 +190,7 @@ test('synthetic QR scan stops its stream and preserves the invoice after a lost 
   assert.equal(get('useFields').disabled,true);
   assert.equal(get('unlockBtn').disabled,true);
   assert.match(get('useStatus').textContent,/未确认.*INV-DEMO.*查询核销记录/);
+  assert.match(get('useStatus').className,/unknown/);
   get('logoutBtn').onclick();
   assert.match(prompts.at(-1)!,/核销.*INV-DEMO/);
   assert.equal(get('dashboard').hidden,false);
@@ -291,8 +294,103 @@ for(const matches of [false,true]) {
     assert.equal(checkout.pendingReference(),matches?undefined:'INV-DEMO');
     assert.equal(canLeave(),matches);
     assert.equal(get('useForm').hidden,matches);
+    assert.equal(get('useSubmit').hidden,matches);
+    assert.equal(get('unlockBtn').hidden,matches);
+    assert.equal(get('lockBtn').hidden,!matches);
     assert.equal(history.length,matches?2:1);
     assert.match(get('useStatus').textContent,matches?/核销成功.*INV-DEMO.*49\.00/:/未确认.*INV-DEMO/);
     assert.doesNotMatch(get('useStatus').textContent,/OTHER/);
+    assert.match(get('useStatus').className,matches?/success/:/unknown/);
   });
 }
+
+async function grantView(t:TestContext){
+  const p=page(t),{get}=p;
+  await p.login();
+  get('memberCode').value='DEMO';
+  await get('lookupForm').onsubmit(submit);
+  get('saleReference').value='demo-order';
+  get('purchaseQuantity').value='2';
+  get('confirmed').checked=true;
+  return p;
+}
+
+test('a duplicate has one local warning, never a receipt or an instruction to create a new reference',async t=>{
+  const {get,options}=await grantView(t);
+  const reply=Promise.withResolvers<object>();
+  let calls=0;
+  options.grant=()=>{calls++;return reply.promise;};
+  const top=get('status').textContent;
+  const pending=get('grantForm').onsubmit(submit);
+  assert.match(get('grantStatus').textContent,/正在发放/);
+  assert.match(get('grantStatus').className,/busy/);
+  await get('grantForm').onsubmit(submit);
+  assert.equal(calls,1);
+  reply.reject(Object.assign(Error(),{code:'SALE_REFERENCE_EXISTS',status:409}));
+  await pending;
+  assert.match(get('grantStatus').textContent,/已发放过.*本次没有再发.*不要换单号重发/s);
+  assert.match(get('grantStatus').className,/error/);
+  assert.equal(get('status').textContent,top);
+  assert.equal(get('receipt').textContent,'');
+  assert.equal(get('purchaseFields').disabled,false);
+  await get('refreshBtn').onclick();
+  assert.match(get('grantStatus').textContent,/不要换单号重发/);
+  get('logoutBtn').onclick();
+  assert.doesNotMatch(get('grantStatus').textContent,/已发放/);
+});
+
+test('lost grant and subsequent conflict stay uncertain, then only the matching receipt confirms success',async t=>{
+  const {get,options}=await grantView(t);
+  const requests:any[]=[];
+  options.grant=(body:any,headers:any)=>{
+    requests.push({body,headers});
+    if(requests.length===1)throw new TypeError('offline');
+    if(requests.length===2)throw Object.assign(Error(),{code:'SALE_REFERENCE_EXISTS',status:409});
+    return {grant:{...body,id:'demo',salesmanId:'seller-FIRST',tickets:1},replayed:true};
+  };
+  for(let i=0;i<2;i++){
+    await get('grantForm').onsubmit(submit);
+    assert.match(get('grantStatus').className,/unknown/);
+    assert.match(get('grantStatus').textContent,/尚未确认.*用原单据编号重试.*不要换单号/s);
+    assert.doesNotMatch(get('grantStatus').textContent,/没有再发|发放成功/);
+    assert.equal(get('purchaseFields').disabled,true);
+    assert.equal(get('grantBtn').disabled,false);
+  }
+  await get('grantForm').onsubmit(submit);
+  assert.equal(requests.length,3);
+  assert.deepEqual(requests[0],requests[1]);
+  assert.deepEqual(requests[1],requests[2]);
+  assert.match(get('grantStatus').className,/success/);
+  assert.match(get('grantStatus').textContent,/发放成功/);
+  assert.equal(get('grantBtn').disabled,true);
+  get('nextPurchaseBtn').onclick();
+  assert.doesNotMatch(get('grantStatus').textContent,/发放成功/);
+  assert.equal(get('receipt').textContent,'');
+});
+
+test('checkout and grant feedback remain independent, including a definite invoice rejection',async t=>{
+  const {get,options,manual,submitInvoice,outcome}=await grantView(t);
+  options.grant=()=>{throw Object.assign(Error(),{code:'QUOTA_EXCEEDED',status:409});};
+  await get('grantForm').onsubmit(submit);
+  assert.match(get('grantStatus').textContent,/额度不足/);
+  assert.match(get('grantStatus').className,/error/);
+  await manual();
+  assert.match(get('useStatus').textContent,/已锁券.*尚未抵扣/);
+  const confirmation=submitInvoice();
+  assert.match(get('useStatus').className,/busy/);
+  outcome.reject(Object.assign(Error(),{code:'INVOICE_CONFLICT',status:409}));
+  await confirmation;
+  assert.match(get('useStatus').className,/error/);
+  assert.match(get('useStatus').textContent,/单据已抵扣/);
+  assert.match(get('grantStatus').textContent,/额度不足/);
+  assert.doesNotMatch(get('status').textContent,/额度不足|单据已抵扣/);
+});
+
+test('each action has one mounted live status, the static receipt is not a second announcer',async()=>{
+  const html=await readFile(new URL('../../web/public/salesman.html',import.meta.url),'utf8');
+  assert.match(html,/id="grantStatus"[^>]*role="status"[^>]*aria-atomic="true"[^>]*>[^<]*<\/div>\s*<button id="grantBtn"/);
+  assert.match(html,/id="useStatus"[^>]*role="status"[^>]*aria-atomic="true"/);
+  assert.match(html,/<p id="receipt"><\/p>/);
+  assert.match(html,/form="lockForm"[^>]+id="lockBtn"/);
+  assert.match(html,/form="useForm"[^>]+id="useSubmit"/);
+});

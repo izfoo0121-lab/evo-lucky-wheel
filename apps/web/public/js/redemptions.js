@@ -89,11 +89,15 @@ export function receiptHistory(request,owner,logout){
     if(owner)$('usesSeller').replaceChildren();}};
 }
 
-export function setupCheckout(request,logout){
+export function setupCheckout(request,logout,notify){
   const history=receiptHistory(request,false,logout);
   let session=0,scan=0,lock=null,pending=null,busy=false,deadline=0,timer;
   const video=$('scanPreview');
-  const say=text=>{$('useStatus').textContent=text;};
+  let action='lockBtn';
+  function say(text,kind='info'){
+    if(notify)notify(text,kind,action);
+    else $('useStatus').textContent=text;
+  }
   const base='/redemptions/';
   function stop(){
     ++scan;
@@ -101,12 +105,13 @@ export function setupCheckout(request,logout){
     video.srcObject=null;video.hidden=true;$('scanVoucher').textContent='扫描顾客二维码';
   }
   function render(){
-    $('lockForm').hidden=!!lock;$('useForm').hidden=!lock;
+    $('lockForm').hidden=$('lockBtn').hidden=!!lock;
+    $('useForm').hidden=$('useSubmit').hidden=$('unlockBtn').hidden=!lock;
     $('scanVoucher').disabled=$('lockBtn').disabled=busy;
     $('useFields').disabled=!!pending||busy;
     $('unlockBtn').disabled=!!pending||busy;
     $('useSubmit').disabled=busy||(!pending && performance.now()>=deadline);
-    $('useSubmit').textContent=busy?'处理中…':pending?'用原单据重试并查询结果':'确认核销';
+    $('useSubmit').textContent=pending&&!busy?'用原单据重试并查询结果':'确认核销';
   }
   function clear(){
     stop();clearInterval(timer);lock=pending=null;
@@ -117,17 +122,21 @@ export function setupCheckout(request,logout){
   function tick(){
     const left=Math.max(0,Math.ceil((deadline-performance.now())/1000));
     $('useClock').textContent=left?'锁券剩余 '+left+' 秒':'锁券已到期。已提交的交易请先查询记录。';
-    if(!left){clearInterval(timer);render();}
+    if(!left){
+      clearInterval(timer);render();
+      if(!pending&&!busy)say('锁券已到期，请重新锁券。','error');
+    }
   }
   function error(e){
     if([401,403].includes(e.status))return logout();
     say(({RATE_LIMITED:'查询过于频繁，请稍后再试。',LOCK_UNAVAILABLE:'凭证无效、已锁定或过期。请核对记录后重新扫码。',
       INVOICE_CONFLICT:'该单据已抵扣或与发放记录不符，请核对销售员、会员及条数。',
-      INVALID_REDEMPTION:'请核对会员、单据编号、条数、金额及叠加条件。'})[e.code]||'未能确认，请检查网络后重试。');
+      INVALID_REDEMPTION:'请核对会员、单据编号、条数、金额及叠加条件。'})[e.code]||'未能确认，请检查网络后重试。','error');
   }
   async function acquire(code,memberCode){
     if(busy||lock)return;
-    stop();busy=true;render();say('正在核验动态码…');
+    action=memberCode===undefined?'scanVoucher':'lockBtn';
+    stop();busy=true;render();say('正在核验动态码…','busy');
     const current=session,started=performance.now();
     $('usePin').value='';
     try{
@@ -144,7 +153,7 @@ export function setupCheckout(request,logout){
         !Number.isSafeInteger(v.discount_cents)||v.discount_cents<=0||
         !Number.isSafeInteger(v.now)||!Number.isSafeInteger(v.expires_at)||
         !(v.expires_at>v.now && v.expires_at-v.now<=120))
-        return say('锁券资料不完整或与会员不符，无法确认核销。请核对会员和原单记录。');
+        return say('锁券资料不完整或与会员不符，无法确认核销。请核对会员和原单记录。','error');
       lock=v;deadline=started+(v.expires_at-v.now)*1000;
       $('useDetails').textContent='会员 '+v.member_code+' · 手机尾号 '+v.phone_tail+'\n抵扣 '+money(v.discount_cents)+
         (v.min_units?' · 至少 '+v.min_units+' 条 · '+(v.stackable?'可':'不可')+'叠加普通折扣':' · 旧券，请核实原条款')+
@@ -152,14 +161,17 @@ export function setupCheckout(request,logout){
       $('useQty').min=v.min_units||1;
       $('useAmount').min=(Math.max(v.discount_cents,v.min_spend_cents)/100).toFixed(2);
       $('useStack').disabled=v.stackable===0;
-      timer=setInterval(tick,1000);tick();say('已锁券，请勿让顾客换码。尚未抵扣。');
+      timer=setInterval(tick,1000);tick();
+      if(performance.now()<deadline)say('已锁券，请勿让顾客换码。尚未抵扣。','locked');
+      else say('锁券已到期，请重新锁券。','error');
     }catch(e){if(current===session)error(e);}
     finally{if(current===session){busy=false;render();}}
   }
   $('lockForm').onsubmit=e=>{e.preventDefault();void acquire($('usePin').value,$('useMember').value);};
   $('scanVoucher').onclick=async()=>{
+    action='scanVoucher';
     if(!video.hidden){stop();say('已停止扫码。');return;}
-    if(!window.BarcodeDetector||!navigator.mediaDevices?.getUserMedia)return say('当前浏览器不支持扫码，请用会员编号和六位码。');
+    if(!window.BarcodeDetector||!navigator.mediaDevices?.getUserMedia)return say('当前浏览器不支持扫码，请用会员编号和六位码。','error');
     const id=++scan;
     video.hidden=false;$('scanVoucher').textContent='停止扫码';say('请对准顾客的 EVO 动态二维码。');
     try{
@@ -174,7 +186,7 @@ export function setupCheckout(request,logout){
         if(match)return acquire(match.rawValue);
         await new Promise(resolve=>setTimeout(resolve,220));
       }
-    }catch{if(id===scan){stop();say('无法扫码，请允许摄像头权限或手动输入会员编号和六位码。');}}
+    }catch{if(id===scan){stop();say('无法扫码，请允许摄像头权限或手动输入会员编号和六位码。','error');}}
   };
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
   $('useFields').oninput=e=>{
@@ -185,7 +197,8 @@ export function setupCheckout(request,logout){
   $('unlockBtn').onclick=async()=>{
     if(!lock||busy||pending)return;
     const current=session;
-    busy=true;render();
+    action='unlockBtn';
+    busy=true;render();say('正在解锁…','busy');
     try{
       const result=await request(base+lock.id+'/release',{method:'POST'});
       if(current!==session)return;
@@ -197,6 +210,7 @@ export function setupCheckout(request,logout){
   $('useForm').onsubmit=async e=>{
     e.preventDefault();
     if(!lock||busy)return;
+    action='useSubmit';
     const current=session;
     if(!pending){
       if(performance.now()>=deadline)return tick();
@@ -204,18 +218,18 @@ export function setupCheckout(request,logout){
         quantity:$('useQty').valueAsNumber,amountCents:Math.round($('useAmount').valueAsNumber*100),
         stacked:$('useStack').checked,confirmed:$('useCheck').checked};
       if(/^TMP-[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}$/.test(body.saleReference))
-        return say('核销须填写正式 AutoCount 单据编号，不能使用发放抽奖机会的临时编号。');
+        return say('核销须填写正式 AutoCount 单据编号，不能使用发放抽奖机会的临时编号。','error');
       if(!confirm('确认单据 '+body.saleReference+' 抵扣 '+money(lock.discount_cents)+'，应收 '+money(body.amountCents-lock.discount_cents)+'？'))return;
       pending=body;
     }
-    busy=true;render();say('正在确认，请勿重复开单。');
+    busy=true;render();say('正在确认核销，请勿重复开单。','busy');
     try{
       const {receipt:r}=await request(base+lock.id+'/confirm',{method:'POST',body:pending});
       if(current!==session)return;
       if(r?.id!==lock.id||r.sale_reference!==pending.saleReference||r.member_code!==pending.memberCode||
         r.discount_cents!==lock.discount_cents||r.amount_cents!==pending.amountCents||r.purchase_quantity!==pending.quantity||
         r.stacked!==Number(pending.stacked))throw Error();
-      clear();say('核销成功 · '+r.sale_reference+' · 抵扣 '+money(r.discount_cents)+' · 应收 '+money(r.amount_cents-r.discount_cents)+'\n核销编号 '+r.id);
+      clear();say('核销成功 · '+r.sale_reference+' · 抵扣 '+money(r.discount_cents)+' · 应收 '+money(r.amount_cents-r.discount_cents)+'\n核销编号 '+r.id,'success');
       void history.load();
     }catch(e){
       if(current!==session)return;
@@ -224,7 +238,7 @@ export function setupCheckout(request,logout){
         pending=null;
         if(e.code==='LOCK_UNAVAILABLE')clear();
         error(e);
-      }else say('核销结果未确认。请保留单据 '+pending.saleReference+'，用原单重试或查询核销记录，切勿重复抵扣。');
+      }else say('核销结果未确认。请保留单据 '+pending.saleReference+'，用原单重试或查询核销记录，切勿重复抵扣。','unknown');
     }finally{if(current===session){busy=false;render();}}
   };
   window.addEventListener('beforeunload',e=>{if(pending){e.preventDefault();e.returnValue='';}});

@@ -236,7 +236,7 @@ test('ordinary seller logout has no unnecessary confirmation',()=>{
 test('seller sees a reminder to retain a temporary reference before grant submission',()=>{
   const f=sellerSession('');
   f.get('temporaryBtn').onclick();
-  assert.match(f.get('status').textContent,/记下临时编号/);
+  assert.match(f.get('grantStatus').textContent,/记下临时编号/);
   assert.equal(f.get('confirmed').checked,false);
 });
 
