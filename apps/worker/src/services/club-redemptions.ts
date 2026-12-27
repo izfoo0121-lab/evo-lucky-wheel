@@ -1,6 +1,6 @@
 import { AppError } from '../db/helpers.ts';
 import { hmacSha256Hex, randomId } from '../lib/crypto.ts';
-import { admitRate } from './ticket-grants.service.ts';
+import { admitRate, normalizeSaleReference } from './ticket-grants.service.ts';
 import type { Env } from '../types.ts';
 
 type Input = Record<string,unknown>;
@@ -52,6 +52,7 @@ export async function confirmVoucher(env:Env,seller:string,version:number,id:str
     throw invalid();
   const invoice=saleReference.trim().toUpperCase();
   if(/^TMP-[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}$/.test(invoice)) throw invalid();
+  const referenceKey=normalizeSaleReference(invoice);
   // The lock ID is also the immutable receipt / idempotency key.
   const result=await env.DB.prepare(`INSERT INTO club_redemptions
     (id,coupon_id,salesman_id,user_id,member_code,sale_reference,purchase_quantity,amount_cents,discount_cents,stacked)
@@ -61,11 +62,11 @@ export async function confirmVoucher(env:Env,seller:string,version:number,id:str
     WHERE l.id=? AND l.salesman_id=? AND l.token_version=? AND u.referral_code=?
     AND ?>=coalesce(t.min_units,1) AND (?=0 OR t.stackable=1 OR t.coupon_id IS NULL)
     AND ?>=max(c.min_spend_cents,c.discount_cents) AND c.discount_cents>0 AND c.discount_bps=0
-    AND NOT EXISTS(SELECT 1 FROM ticket_grants g WHERE g.sale_reference=?
+    AND NOT EXISTS(SELECT 1 FROM active_ticket_grant_invoices g WHERE g.reference_key=?
       AND (g.user_id<>l.user_id OR g.salesman_id<>l.salesman_id OR g.purchase_quantity<>?))
     ON CONFLICT DO NOTHING`)
     .bind(invoice,quantity,amountCents,Number(stacked),id,seller,version,memberCode,quantity,Number(stacked),
-      amountCents,invoice,quantity).run();
+      amountCents,referenceKey,quantity).run();
   const receipt=await env.DB.prepare(`SELECT ${receiptFields} FROM club_redemptions r
     JOIN salesmen s ON s.id=r.salesman_id WHERE r.id=? AND r.salesman_id=?`).bind(id,seller).first<Receipt>();
   if(receipt){
@@ -76,8 +77,8 @@ export async function confirmVoucher(env:Env,seller:string,version:number,id:str
   if(!await env.DB.prepare('SELECT 1 FROM live_club_locks WHERE id=? AND salesman_id=? AND token_version=?')
     .bind(id,seller,version).first()) throw unavailable();
   if(await env.DB.prepare(`SELECT 1 FROM club_redemptions WHERE sale_reference=? UNION ALL
-    SELECT 1 FROM ticket_grants WHERE sale_reference=? AND (member_code<>? OR salesman_id<>? OR purchase_quantity<>?)`)
-    .bind(invoice,invoice,memberCode,seller,quantity).first()) throw mismatch();
+    SELECT 1 FROM active_ticket_grant_invoices WHERE reference_key=? AND (member_code<>? OR salesman_id<>? OR purchase_quantity<>?)`)
+    .bind(invoice,referenceKey,memberCode,seller,quantity).first()) throw mismatch();
   throw invalid();
 }
 

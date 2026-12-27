@@ -3,7 +3,7 @@ import { voucherSettings } from '../services/voucher-codes.ts';
 import { controls, readPool, publishPool } from '../services/club-pools.ts';
 import { readPrizeDrafts, savePrizeDrafts } from '../services/prize-drafts.ts';
 import { latestOwnerCode, ownerOtp } from '../lib/staging-otp.ts';
-import { getAccess, presentAccess, updateAccess, listGrants } from '../services/ticket-grants.service.ts';
+import { getAccess, presentAccess, updateAccess, listGrants, reverseGrant } from '../services/ticket-grants.service.ts';
 import { AppError } from '../db/helpers.ts';
 import { createSalesman, listAcquisitions, listSalesmen, updateSalesman } from '../services/salesman.service.ts';
 import { Hono } from 'hono';
@@ -13,6 +13,10 @@ import { reclaimExpiredGuestHolds } from '../services/wheel.service.ts';
 
 export const adminRoutes = new Hono<AppContextEnv>();
 
+adminRoutes.use('/ticket-grants/*', async (c,next) => {
+  c.header('Cache-Control','private, no-store');
+  await next();
+});
 adminRoutes.use('*', requireAdminKey);
 
 // Separate from campaign history. A global policy restore must never reopen
@@ -109,7 +113,9 @@ async function readObject(req: { json: () => Promise<unknown> }): Promise<Record
 
 adminRoutes.get('/salesmen/:id/access', async c => c.json({salesman:presentAccess(await getAccess(c.env,c.req.param('id')))}));
 adminRoutes.put('/salesmen/:id/access', async c => c.json(await updateAccess(c.env,c.req.param('id'),await readObject(c.req))));
-adminRoutes.get('/ticket-grants', async c => c.json(await listGrants(c.env,c.req.query('salesmanId'),c.req.query('limit'),c.req.query('offset'))));
+adminRoutes.get('/ticket-grants', async c => c.json(await listGrants(c.env,c.req.query('salesmanId'),c.req.query('limit'),c.req.query('offset'),'admin')));
+adminRoutes.post('/ticket-grants/:id/reverse', async c =>
+  c.json(await reverseGrant(c.env.DB,c.req.param('id'),await readObject(c.req))));
 
 adminRoutes.get('/voucher-settings', async c => {
   c.header('Cache-Control','private, no-store');

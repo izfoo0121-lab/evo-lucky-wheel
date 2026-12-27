@@ -228,7 +228,7 @@ async function loadGrants(nextOffset = 0) {
     const data = await apiRequest(`/api/admin/ticket-grants?limit=${limit}&offset=${nextOffset}${filter ? `&salesmanId=${encodeURIComponent(filter)}` : ''}`, { headers: { 'X-Admin-Key': adminKey } });
     if (generation !== session || sequence !== grantsSequence) return;
     for (const grant of data.grants) {
-      const row = document.createElement('tr'); cell(row, formatClubTime(grant.createdAt)); cell(row, `${grant.salesmanName} / ${grant.salesmanCode}`); cell(row, `${grant.memberCode} / ${grant.maskedPhone}`); cell(row, `${grant.saleReference} / ${grant.purchaseQuantity} 条`); cell(row, `${grant.tickets} 次 / ${grant.reconciliationStatus === 'PENDING' ? '待核对' : grant.reconciliationStatus}`); $('allGrantRows').append(row);
+      const row = document.createElement('tr'); cell(row, formatClubTime(grant.createdAt)); cell(row, `${grant.salesmanName} / ${grant.salesmanCode}`); cell(row, `${grant.memberCode} / ${grant.maskedPhone}`); cell(row, `${grant.saleReference} / ${grant.purchaseQuantity} 条`); cell(row, `${grant.tickets} 次 / ${grant.reversal ? '已冲正' : grant.reconciliationStatus === 'PENDING' ? '待核对' : grant.reconciliationStatus}`); $('allGrantRows').append(row);
     }
     $('grantsSummary').textContent = data.total ? `共 ${data.total} 笔发券记录。` : '暂无发券记录。';
     $('grantPreviousBtn').disabled = nextOffset === 0; $('grantNextBtn').disabled = nextOffset + limit >= data.total;

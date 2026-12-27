@@ -182,6 +182,11 @@ test('grant and receipt dates refer to the same Malaysian day even on a UTC devi
   grant.createdAt=Date.parse('2026-12-24T15:59:59Z')/1000;
   await refresh(0);
   assert.match(s.get('grantRows').children[0].children[0].textContent,/2026\/12\/24 23:59:59 MYT/);
+  Object.assign(grant,{reversedAt:grant.createdAt,reversal:{createdAt:grant.createdAt}});
+  await loadGrants();
+  await refresh(0);
+  assert.equal(get('allGrantRows').children[0].children[4].textContent,'1 次 / 已冲正');
+  assert.equal(s.get('grantRows').children[0].children[3].textContent,'已冲正');
 });
 
 function sellerSession(invoice:string, grant=''){
@@ -221,7 +226,8 @@ test('expired seller session clears the receipt and shows a lookup hint without 
   assert.equal(f.state.token,'');
   assert.equal(f.reference(),'');
   assert.match(f.get('status').textContent,/登录.*核销记录/);
-  assert.match(f.get('status').textContent,/发放记录.*临时编号.*勿另/);
+  assert.match(f.get('status').textContent,/正式 AutoCount 单据编号.*发放记录.*勿另/);
+  assert.doesNotMatch(f.get('status').textContent,/临时/);
   assert.doesNotMatch(f.get('status').textContent,/INV-PRIVATE/);
   assert.equal(f.prompts.length,0);
 });
@@ -233,10 +239,13 @@ test('ordinary seller logout has no unnecessary confirmation',()=>{
   assert.equal(f.state.token,'');
 });
 
-test('seller sees a reminder to retain a temporary reference before grant submission',()=>{
+test('seller enters a formal AutoCount reference and edits invalidate confirmation',async()=>{
+  const html=await readFile(new URL('../../web/public/salesman.html',import.meta.url),'utf8');
+  assert.match(html,/for="saleReference">正式 AutoCount 单据编号/);
+  assert.doesNotMatch(html+seller,/temporaryBtn|临时编号/);
   const f=sellerSession('');
-  f.get('temporaryBtn').onclick();
-  assert.match(f.get('grantStatus').textContent,/记下临时编号/);
+  f.get('confirmed').checked=true;
+  f.get('saleReference').oninput();
   assert.equal(f.get('confirmed').checked,false);
 });
 

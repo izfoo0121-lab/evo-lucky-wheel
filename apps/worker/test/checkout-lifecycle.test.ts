@@ -339,6 +339,31 @@ test('a duplicate has one local warning, never a receipt or an instruction to cr
   assert.doesNotMatch(get('grantStatus').textContent,/已发放/);
 });
 
+test('temporary numbers stay local and a reversed receipt resolves an uncertain grant without success',async t=>{
+  const {get,options}=await grantView(t);
+  let calls=0;
+  options.grant=()=>{
+    if(++calls===1)throw new TypeError('offline');
+    throw Object.assign(Error(),{code:'GRANT_REVERSED',status:409});
+  };
+  get('saleReference').value=' tmp/001 ';
+  await get('grantForm').onsubmit(submit);
+  assert.equal(calls,0);
+  assert.equal(get('grantStatus').textContent,'暂不支持临时单号发放，请使用正式单号');
+  get('saleReference').value='INV-001';
+  await get('grantForm').onsubmit(submit);
+  assert.match(get('grantStatus').className,/unknown/);
+  assert.equal(get('purchaseFields').disabled,true);
+  await get('grantForm').onsubmit(submit);
+  assert.equal(calls,2);
+  assert.equal(get('grantStatus').textContent,'这笔发放已冲正，请联系管理员');
+  assert.match(get('grantStatus').className,/error/);
+  assert.equal(get('receipt').textContent,'');
+  assert.equal(get('purchaseFields').disabled,false);
+  assert.doesNotMatch(get('grantBtn').textContent,/重试/);
+  assert.equal(get('nextPurchaseBtn').hidden,true);
+});
+
 test('lost grant and subsequent conflict stay uncertain, then only the matching receipt confirms success',async t=>{
   const {get,options}=await grantView(t);
   const requests:any[]=[];

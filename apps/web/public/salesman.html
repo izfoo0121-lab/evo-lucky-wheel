@@ -34,8 +34,8 @@
   <button type="button" class="btn btn-ghost" id="unlockBtn" hidden>放弃并解锁</button>
 </section>
 <section class="card" id="grantPanel"><h2>发放抽奖机会</h2><form id="lookupForm" class="stack"><label for="memberCode">会员编号</label><input id="memberCode" class="input" required maxlength="80" autocomplete="off"><button id="lookupBtn" class="btn btn-ghost">查询顾客</button></form><p id="customer" aria-live="polite">请顾客出示 EVO 会员编号。</p>
-<form id="grantForm" class="stack"><fieldset id="purchaseFields" disabled><label for="saleReference">AutoCount 单据编号或临时编号</label><div class="admin-toolbar"><input id="saleReference" class="input" required minlength="3" maxlength="80"><button id="temporaryBtn" class="btn btn-ghost" type="button">生成临时编号</button></div><label for="purchaseQuantity">购买条数（每单发放 1 次抽奖机会）</label><input id="purchaseQuantity" class="input" type="number" min="1" max="1000000" step="1" value="1" required><label class="confirm-label"><input id="confirmed" type="checkbox" required> 我已核对会员编号、手机号尾号和购买凭证，确认这笔交易尚未发放抽奖机会。</label></fieldset>
-  <div id="grantStatus" role="status" aria-atomic="true" class="action-feedback">同一笔交易重试时请沿用原编号，方便后续与 AutoCount 对账。</div>
+<form id="grantForm" class="stack"><fieldset id="purchaseFields" disabled><label for="saleReference">正式 AutoCount 单据编号</label><div class="admin-toolbar"><input id="saleReference" class="input" required minlength="3" maxlength="80"></div><label for="purchaseQuantity">购买条数（每单发放 1 次抽奖机会）</label><input id="purchaseQuantity" class="input" type="number" min="1" max="1000000" step="1" value="1" required><label class="confirm-label"><input id="confirmed" type="checkbox" required> 我已核对会员编号、手机号尾号和购买凭证，确认这笔交易尚未发放抽奖机会。</label></fieldset>
+  <div id="grantStatus" role="status" aria-atomic="true" class="action-feedback">请填写正式 AutoCount 单据编号，重试时请沿用原编号。</div>
   <button id="grantBtn" class="btn btn-primary" disabled>确认购买并发放 1 次抽奖机会</button></form>
 <p id="receipt"></p><button id="nextPurchaseBtn" class="btn btn-ghost" hidden>处理下一单</button></section>
 <section class="card" id="historyPanel"><h2>我的发放记录</h2><p id="historyStatus" role="status"></p><div class="table-wrap"><table><thead><tr><th>时间 / 单据编号</th><th>会员编号 / 手机尾号</th><th>购买数量 / 发放次数</th><th>对账状态</th></tr></thead><tbody id="grantRows"></tbody></table></div><div class="admin-toolbar"><button id="previousBtn" class="btn btn-ghost">上一页</button><span id="pageLabel"></span><button id="nextBtn" class="btn btn-ghost">下一页</button></div></section>
@@ -50,4 +50,4 @@
   <div class="table-wrap"><table><thead><tr><th>时间 / 销售员</th><th>单据 / 核销编号</th><th>会员 / 条数</th><th>用券前 / 抵扣 / 实付</th><th>对账</th></tr></thead><tbody id="usesRows"></tbody></table></div>
   <div class="admin-toolbar"><button id="usesPrev" class="btn btn-ghost">上一页</button><button id="usesNext" class="btn btn-ghost">下一页</button></div>
 </section>
-</div></main><script type="module" src="/js/staff.js"></script><script type="module" src="/js/salesman.js"></script></body></html>
+</div></main><script type="module" src="/js/staff.js"></script><script type="module" src="/js/salesman.js?v=1"></script></body></html>

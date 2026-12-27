@@ -26,8 +26,12 @@ test('real staging inputs including query imports and all five HTML entry refere
     const html = forward.get(name).toString();
     for (const [, resource] of html.matchAll(/(?:href|src)="\/((?:assets|js|css)\/[^"]+|luffman-evo.jpg)"/g)) {
       assert.ok(resource.startsWith('assets/'+version+'/'));
-      assert.deepEqual(forward.get(resource), files.get(resource.slice(('assets/'+version+'/').length)));
-      if (resource.endsWith('.js')) count++;
+      const path = resource.replace(/\?v=[1-9]\d*$/, '');
+      const original = path.slice(('assets/'+version+'/').length);
+      assert.ok(files.has(original));
+      assert.deepEqual(forward.get(path), files.get(original));
+      assert.ok(files.get(name)!.toString().includes('/'+resource.slice(('assets/'+version+'/').length)+'"'));
+      if (path.endsWith('.js')) count++;
     }
   }
   assert.equal(count, 5);
@@ -47,7 +51,7 @@ test('keeps numeric version suffixes on HTML and module URLs with valid paths', 
 
 // Also exercise the old unversioned grammar so a false positive in the original
 // release cannot mask a false negative on a broken reference.
-const plain = new Map([...files].map(([k,v]) => [k, k.endsWith('.js') ? Buffer.from(v.toString().replace(/\?v=\d+/g,'')) : v]));
+const plain = new Map([...files].map(([k,v]) => [k, /\.(js|html)$/.test(k) ? Buffer.from(v.toString().replace(/\?v=\d+/g,'')) : v]));
 test('rejects missing and empty bytes, unrelated files and invalid imports even without query parameters', () => {
   assert.doesNotThrow(() => buildAssets(plain));
   const missing = new Map(plain);

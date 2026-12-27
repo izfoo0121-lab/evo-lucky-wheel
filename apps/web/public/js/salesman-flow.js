@@ -6,7 +6,9 @@ const messages = {
   SALESMAN_NOT_FOUND: '找不到销售员账号，请联系管理员。',
   INVALID_MEMBER_CODE: '会员编号格式不正确，请重新查询顾客。',
   CUSTOMER_NOT_FOUND: '找不到已验证手机号的会员，请核对会员编号。',
-  INVALID_SALE_REFERENCE: '单据编号须为 3 至 80 个字符，以英文字母或数字开头。可使用空格、下划线、英文句点、斜杠和连字符。',
+  INVALID_SALE_REFERENCE: '正式 AutoCount 单据编号须为 3 至 80 个字符，以英文字母或数字开头。可使用空格、下划线、英文句点、斜杠和连字符。',
+  TEMPORARY_REFERENCE_NOT_ALLOWED: '暂不支持临时单号发放，请使用正式单号',
+  GRANT_REVERSED: '这笔发放已冲正，请联系管理员',
   INVALID_PURCHASE_QUANTITY: '购买数量须为 1 至 1,000,000 之间的整数。',
   INVOICE_CONFLICT: '单据与核销记录的销售员、会员或条数不符，请核对。',
   SALE_REFERENCE_EXISTS: '这张单据已发放过，本次没有再发。\n不要换单号重发，请核对发放记录。',
@@ -66,6 +68,7 @@ export function createSalesmanFlow({ api, key = () => crypto.randomUUID() }) {
       if (!/^[A-Z0-9_-]{3,64}$/.test(memberCode)) throw new SalesmanInputError(messages.INVALID_MEMBER_CODE);
       if (!/^[A-Z0-9][A-Z0-9 _./-]{2,79}$/.test(saleReference)) throw new SalesmanInputError(messages.INVALID_SALE_REFERENCE);
       if (!Number.isSafeInteger(payload.purchaseQuantity) || payload.purchaseQuantity < 1 || payload.purchaseQuantity > 1000000) throw new SalesmanInputError(messages.INVALID_PURCHASE_QUANTITY);
+      if (/^TMP(?:[-_./ ]|[0-9A-F]{32}$)/.test(saleReference)) throw new SalesmanInputError(messages.TEMPORARY_REFERENCE_NOT_ALLOWED);
       const salesmanId = state.salesman?.id;
       if (typeof salesmanId !== 'string' || !salesmanId.trim()) throw new SalesmanInputError('无法确认销售员身份，请重新登录后再发放。');
       state.pending = Object.freeze({ key: key(), salesmanId, body: Object.freeze({ memberCode, saleReference, purchaseQuantity: payload.purchaseQuantity }) });
@@ -79,9 +82,11 @@ export function createSalesmanFlow({ api, key = () => crypto.randomUUID() }) {
       state.pending = null;
       return data;
     } catch (error) {
-      // Only a first definitive rejection proves this request did not commit. A retry may follow a lost success.
-      const rejections = { INVOICE_CONFLICT: 409, INVALID_MEMBER_CODE: 400, INVALID_SALE_REFERENCE: 400, INVALID_PURCHASE_QUANTITY: 400, INVALID_IDEMPOTENCY_KEY: 400, CUSTOMER_NOT_FOUND: 404, SALE_REFERENCE_EXISTS: 409, QUOTA_EXCEEDED: 409 };
-      if (generation === epoch && !retryingUnknownOutcome && Object.hasOwn(rejections, error.code) && rejections[error.code] === error.status) state.pending = null;
+      // A reversal explicitly resolves even a lost receipt. Other retry rejections cannot.
+      const rejections = { INVOICE_CONFLICT: 409, INVALID_MEMBER_CODE: 400, INVALID_SALE_REFERENCE: 400, TEMPORARY_REFERENCE_NOT_ALLOWED: 400, INVALID_PURCHASE_QUANTITY: 400, INVALID_IDEMPOTENCY_KEY: 400, CUSTOMER_NOT_FOUND: 404, SALE_REFERENCE_EXISTS: 409, QUOTA_EXCEEDED: 409 };
+      const reversed = error.code === 'GRANT_REVERSED' && error.status === 409;
+      const rejected = !retryingUnknownOutcome && Object.hasOwn(rejections, error.code) && rejections[error.code] === error.status;
+      if (generation === epoch && (reversed || rejected)) state.pending = null;
       throw error;
     } finally { if (generation === epoch) state.busy = false; }
   }

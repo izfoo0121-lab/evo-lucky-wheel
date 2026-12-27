@@ -1,6 +1,6 @@
 import { setupCheckout, formatClubTime } from './redemptions.js?v=3';
 import { apiRequest } from './api.js';
-import { createSalesmanFlow, salesmanErrorText } from './salesman-flow.js?v=2';
+import { createSalesmanFlow, salesmanErrorText } from './salesman-flow.js?v=3';
 const $ = id => document.getElementById(id);
 const flow = createSalesmanFlow({ api: apiRequest });
 let offset = 0, refreshSequence = 0, lookupBusy = false, loginAttempt = null;
@@ -58,7 +58,7 @@ function render() {
 const checkout=setupCheckout(flow.request,sessionExpired,useNote);
 function sessionExpired() {
   logout();
-  status('登录已失效，请重新登录。如已提交，请按原单号查核销记录，按时间、会员和条数查发放记录。临时编号不明请联系老板，切勿另开单或重复发放。',true);
+  status('登录已失效，请重新登录。如已提交，请按原单号查核销记录，按正式 AutoCount 单据编号、会员和条数查发放记录。无法确认时请联系管理员，切勿另开单或重复发放。',true);
 }
 function endLogin() {
   if (loginAttempt?.button) loginAttempt.button.disabled = false;
@@ -66,7 +66,7 @@ function endLogin() {
 }
 function logout() {
   checkout.reset(); flow.logout(); refreshSequence++; lookupBusy = false; endLogin();
-  grantNote('同一笔交易重试时请沿用原编号，方便后续与 AutoCount 对账。');
+  grantNote('请填写正式 AutoCount 单据编号，重试时请沿用原编号。');
   offset = 0; $('password').value = ''; $('grantRows').replaceChildren();
   for (const id of ['receipt','quota','historyStatus','pageLabel']) $(id).textContent = '';
   $('lookupForm').reset(); $('grantForm').reset(); render();
@@ -90,7 +90,7 @@ async function refresh(nextOffset = offset) {
   if (me.status === 'fulfilled') { flow.state.salesman = me.value.salesman; const s = me.value.salesman; $('quota').textContent = `今日剩余次数 ${s.remainingToday} / ${s.dailyLimit} · 累计剩余次数 ${s.remainingTotal} / ${s.totalLimit}\n今日已发放 ${s.dailyUsed} · 累计已发放 ${s.totalUsed} （马来西亚时间 MYT）`; }
   if (history.status === 'fulfilled') {
     const data = history.value; offset = nextOffset; $('grantRows').replaceChildren();
-    for (const g of data.grants) { const row = document.createElement('tr'); for (const value of [`${formatClubTime(g.createdAt)} / ${g.saleReference}`, `${g.memberCode} / ${g.maskedPhone}`, `${g.purchaseQuantity} / ${g.tickets}`, g.reconciliationStatus === 'PENDING' ? '待对账' : '状态未知']) { const td = document.createElement('td'); td.textContent = value; row.append(td); } $('grantRows').append(row); }
+    for (const g of data.grants) { const row = document.createElement('tr'); for (const value of [`${formatClubTime(g.createdAt)} / ${g.saleReference}`, `${g.memberCode} / ${g.maskedPhone}`, `${g.purchaseQuantity} / ${g.tickets}`, g.reversedAt != null ? '已冲正' : g.reconciliationStatus === 'PENDING' ? '待对账' : '状态未知']) { const td = document.createElement('td'); td.textContent = value; row.append(td); } $('grantRows').append(row); }
     $('previousBtn').disabled = offset === 0; $('nextBtn').disabled = offset + limit >= data.total;
     $('pageLabel').textContent = `第 ${Math.floor(offset / limit) + 1} 页 · 共 ${data.total} 条`;
   }
@@ -106,7 +106,7 @@ for (const form of document.querySelectorAll('form')) {
       code: '请输入销售员编号。',
       password: '请输入密码。',
       memberCode: '请输入顾客的会员编号。',
-      saleReference: '请输入 3 至 80 个字符的单据编号或临时编号。',
+      saleReference: '请输入 3 至 80 个字符的正式 AutoCount 单据编号。',
       purchaseQuantity: '请输入 1 至 1,000,000 之间的整数。',
       useMember:'请输入会员编号。',
       usePin:'请输入六位动态码。',
@@ -139,11 +139,6 @@ $('lookupForm').addEventListener('submit', async event => {
   const generation = flow.current(); $('confirmed').checked = false;
   const promise = flow.lookup($('memberCode').value.trim().toUpperCase()); render();
   try { await promise; if (flow.isCurrent(generation)) status('请核对顾客资料和购买凭证。'); } catch (error) { fail(error, generation); } finally { if (flow.isCurrent(generation)) { lookupBusy = false; render(); } }
-});
-$('temporaryBtn').addEventListener('click', () => {
-  $('saleReference').value = `TMP-${crypto.randomUUID().toUpperCase()}`;
-  $('confirmed').checked = false;
-  grantNote('请先记下临时编号，保留与正式 AutoCount 单据的对应关系。同一笔购买勿重复发放。');
 });
 for (const id of ['saleReference', 'purchaseQuantity']) $(id).addEventListener('input', () => { $('confirmed').checked = false; });
 $('grantForm').addEventListener('submit', async event => {

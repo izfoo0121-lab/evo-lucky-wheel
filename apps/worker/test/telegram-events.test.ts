@@ -183,7 +183,11 @@ test('successful redemption cancels only the pending alerts of that coupon', asy
 test('0011 preserves populated records and never queues historical grants or vouchers', async t => {
   const s = await setup(t, migration);
   await s.bind();
-  await s.grant();
+  // Model the original pre-0011 write. Today's grant service requires 0016.
+  s.sqlite.prepare(`INSERT INTO ticket_grants(id,request_key,salesman_id,token_version,user_id,
+    member_code,masked_phone,sale_reference,purchase_quantity,created_at,singapore_day)
+    VALUES('GRANT_A','grant-001',?,1,?,?,'*******0101','INV-001',1,unixepoch(),date(unixepoch(),'unixepoch','+8 hours'))`)
+    .run(s.seller,member,memberCode);
   await s.spin();
   const snapshot = () => ['users','ticket_grants','coupons','coupon_terms','wheel_spins']
     .map(table => s.sqlite.prepare('SELECT * FROM ' + table + ' ORDER BY 1').all());
@@ -193,6 +197,7 @@ test('0011 preserves populated records and never queues historical grants or vou
   assert.deepEqual(s.sqlite.prepare('PRAGMA foreign_key_check').all(), []);
   assert.deepEqual(s.sqlite.prepare('SELECT * FROM telegram_alert_settings').all(), []);
   assert.deepEqual(s.events(), []);
+  s.sqlite.exec(readFileSync(new URL('../migrations/0016_ticket_grant_integrity.sql',import.meta.url),'utf8'));
   assert.equal(await s.subscribe(), 'enabled');
   await s.grant();
   await s.spin();

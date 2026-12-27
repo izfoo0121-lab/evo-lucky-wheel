@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('../../web/public/js/salesman-flow.js', import.meta.url), 'utf8');
 const { createSalesmanFlow, salesmanErrorText } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
-const purchase = { memberCode: 'ABC123', saleReference: 'TMP-ONE', purchaseQuantity: 2 };
+const purchase = { memberCode: 'ABC123', saleReference: 'INV-001', purchaseQuantity: 2 };
 
 const complete = (body=purchase,id='g1') => ({grant:{id,salesmanId:'seller-1',...body,tickets:1},replayed:false});
 const account = {token:'fixture',salesman:{id:'seller-1',code:'DEMO'}};
@@ -11,7 +11,7 @@ const account = {token:'fixture',salesman:{id:'seller-1',code:'DEMO'}};
 for (const [reason, patch] of Object.entries({
   'id alone':null,'blank id':{id:' '}, 'numeric id':{id:1},
   'missing salesman':{salesmanId:undefined},'wrong salesman':{salesmanId:'seller-2'},
-  'different member':{memberCode:'OTHER'},'changed invoice':{saleReference:'TMP-TWO'},
+  'different member':{memberCode:'OTHER'},'changed invoice':{saleReference:'INV-002'},
   'changed quantity':{purchaseQuantity:1},'string quantity':{purchaseQuantity:'2'},
   'missing tickets':{tickets:undefined},'non-numeric tickets':{tickets:'1'},
   'unexpected count for current contract':{tickets:2},'no tickets':{tickets:0},
@@ -25,7 +25,7 @@ for (const [reason, patch] of Object.entries({
       return calls.length===1 ? {grant:first} : {...complete(),replayed:true};
     }});
     await f.login('DEMO','fixture');
-    await assert.rejects(f.grant({...purchase,memberCode:' abc123 ',saleReference:' tmp-one '}),/返回结果不完整|回执/);
+    await assert.rejects(f.grant({...purchase,memberCode:' abc123 ',saleReference:' inv-001 '}),/返回结果不完整|回执/);
     assert.equal(f.state.receipt,null);
     assert.equal(f.state.busy,false);
     assert.deepEqual(f.state.pending.body,purchase);

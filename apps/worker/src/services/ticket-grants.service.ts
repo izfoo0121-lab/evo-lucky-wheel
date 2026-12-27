@@ -49,19 +49,47 @@ export async function findCustomer(env:Env,raw:unknown) {
  if(!user) throw new AppError(404,'CUSTOMER_NOT_FOUND','Active phone-verified customer not found');
  return {id:user.id,memberCode:user.referral_code,maskedPhone:'*******'+user.phone_e164.slice(-4)};
 }
-type Grant = {id:string;request_key:string;salesman_id:string;salesman_code:string;salesman_name:string;member_code:string;masked_phone:string;sale_reference:string;purchase_quantity:number;tickets:number;created_at:number;reconciliation_status:string};
-const grantSelect='SELECT g.*,s.code salesman_code,s.name salesman_name FROM ticket_grants g JOIN salesmen s ON s.id=g.salesman_id';
+export function normalizeSaleReference(reference:string) {
+ return reference.trim().toUpperCase().replace(/[-_./ ]/g,'');
+}
+
+type Grant = {id:string;request_key:string;salesman_id:string;salesman_code:string;salesman_name:string;member_code:string;masked_phone:string;sale_reference:string;purchase_quantity:number;tickets:number;created_at:number;reconciliation_status:string;reversed_at:number|null};
+type AdminGrant = Grant & {reason:string|null;operator:string|null};
+const grantFields='g.*,s.code salesman_code,s.name salesman_name,v.created_at reversed_at';
+const grantFrom=` FROM ticket_grants g JOIN salesmen s ON s.id=g.salesman_id
+ LEFT JOIN ticket_grant_reversals v ON v.grant_id=g.id`;
+const grantSelect='SELECT '+grantFields+grantFrom;
+const adminGrantSelect='SELECT '+grantFields+',v.reason,v.operator'+grantFrom;
 function presentGrant(g:Grant) {return {id:g.id,salesmanId:g.salesman_id,salesmanCode:g.salesman_code,salesmanName:g.salesman_name,memberCode:g.member_code,maskedPhone:g.masked_phone,saleReference:g.sale_reference,purchaseQuantity:g.purchase_quantity,tickets:g.tickets,createdAt:g.created_at,reconciliationStatus:g.reconciliation_status};}
+function presentAdminGrant(g:AdminGrant) {
+ return {...presentGrant(g),reversal:g.reversed_at===null?null:{reason:g.reason,operator:g.operator,createdAt:g.reversed_at}};
+}
+const duplicateReference=()=>new AppError(409,'SALE_REFERENCE_EXISTS','This purchase already received a ticket');
 export async function createGrant(env:Env,id:string,version:number,input:Record<string,unknown>,key:string|undefined) {
  if(!key||!/^[A-Za-z0-9_-]{8,128}$/.test(key)) throw new AppError(400,'INVALID_IDEMPOTENCY_KEY','Idempotency-Key must be 8-128 letters, digits, hyphens or underscores');
  const code=memberCode(input.memberCode);
  if(typeof input.saleReference!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 _./-]{2,79}$/.test(input.saleReference.trim())) throw new AppError(400,'INVALID_SALE_REFERENCE','Sale reference must be 3-80 ASCII characters');
  const reference=input.saleReference.trim().toUpperCase();
  if(!Number.isSafeInteger(input.purchaseQuantity)||Number(input.purchaseQuantity)<1||Number(input.purchaseQuantity)>1000000) throw new AppError(400,'INVALID_PURCHASE_QUANTITY','Purchase quantity must be 1-1000000');
- const replay=async()=>{const g=await env.DB.prepare(grantSelect+' WHERE g.request_key=?').bind(key).first<Grant>();if(!g)return null;if(g.salesman_id!==id||g.member_code!==code||g.sale_reference!==reference||g.purchase_quantity!==input.purchaseQuantity)throw new AppError(409,'IDEMPOTENCY_CONFLICT','Request key belongs to a different grant');return {grant:presentGrant(g),replayed:true};};
+ const replay=async()=>{
+  const g=await env.DB.prepare(grantSelect+' WHERE g.request_key=?').bind(key).first<Grant>();
+  if(!g)return null;
+  if(g.salesman_id!==id||g.member_code!==code||g.sale_reference!==reference||g.purchase_quantity!==input.purchaseQuantity)
+   throw new AppError(409,'IDEMPOTENCY_CONFLICT','Request key belongs to a different grant');
+  if(g.reversed_at!==null)throw new AppError(409,'GRANT_REVERSED','这笔发放已冲正，请联系管理员');
+  return {grant:presentGrant(g),replayed:true};
+ };
  const existing=await replay();if(existing)return existing;
+ if(/^TMP(?:[-_./ ]|[0-9A-F]{32}$)/.test(reference))
+  throw new AppError(400,'TEMPORARY_REFERENCE_NOT_ALLOWED','暂不支持临时单号发放，请使用正式单号');
  const user=await findCustomer(env,code);const grantId=randomId('grant'),now=nowSeconds();
- try {await env.DB.prepare(`INSERT INTO ticket_grants(id,request_key,salesman_id,token_version,user_id,member_code,masked_phone,sale_reference,purchase_quantity,created_at,singapore_day) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM ticket_grants WHERE request_key=?)`).bind(grantId,key,id,version,user.id,code,user.maskedPhone,reference,input.purchaseQuantity,now,singaporeDay(now),key).run();}
+ try {
+  // Resolve occupied references before quota and invoice triggers, even after a reversal.
+  await env.DB.prepare(`INSERT INTO ticket_grants(id,request_key,salesman_id,token_version,user_id,member_code,masked_phone,sale_reference,purchase_quantity,created_at,singapore_day)
+   SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM ticket_grants WHERE request_key=?)
+   AND NOT EXISTS(SELECT 1 FROM ticket_grant_references WHERE reference_key=?)`)
+   .bind(grantId,key,id,version,user.id,code,user.maskedPhone,reference,input.purchaseQuantity,now,singaporeDay(now),key,normalizeSaleReference(reference)).run();
+ }
  catch(error) {
   const raced=await replay();if(raced)return raced;
   const message=String(error);
@@ -69,16 +97,52 @@ export async function createGrant(env:Env,id:string,version:number,input:Record<
   if(message.includes('GRANT_SESSION_INVALID'))throw new AppError(401,'INVALID_SALESMAN_TOKEN','Session expired or invalid');
   if(message.includes('GRANT_CUSTOMER_INVALID'))throw new AppError(404,'CUSTOMER_NOT_FOUND','Active phone-verified customer not found');
   if(message.includes('GRANT_QUOTA_EXCEEDED'))throw new AppError(409,'QUOTA_EXCEEDED','Daily or lifetime ticket limit reached');
-  if(message.includes('ticket_grants.sale_reference'))throw new AppError(409,'SALE_REFERENCE_EXISTS','This purchase already received a ticket');
+  if(message.includes('SALE_REFERENCE_EXISTS')||message.includes('ticket_grants.sale_reference')||
+     message.includes('ticket_grant_references.reference_key'))throw duplicateReference();
   throw error;
  }
- const result=(await replay())!;return {...result,replayed:result.grant.id!==grantId};
+ const result=await replay();
+ if(!result)throw duplicateReference();
+ return {...result,replayed:result.grant.id!==grantId};
 }
-export async function listGrants(env:Env,id:string|undefined,rawLimit?:string,rawOffset?:string) {
+export async function listGrants(env:Env,id:string|undefined,rawLimit?:string,rawOffset?:string,viewer:'salesman'|'admin'='salesman') {
  const limit=rawLimit===undefined?25:Number(rawLimit),offset=rawOffset===undefined?0:Number(rawOffset);
  if((rawLimit!==undefined&&!/^\d+$/.test(rawLimit))||(rawOffset!==undefined&&!/^\d+$/.test(rawOffset))||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0) throw new AppError(400,'INVALID_PAGINATION','Invalid limit or offset');
  const where=id?' WHERE g.salesman_id=?':'';const args=id?[id]:[];
- const rows=await env.DB.prepare(grantSelect+where+' ORDER BY g.created_at DESC,g.id LIMIT ? OFFSET ?').bind(...args,limit,offset).all<Grant>();
+ const select=viewer==='admin'?adminGrantSelect:grantSelect;
+ const rows=await env.DB.prepare(select+where+' ORDER BY g.created_at DESC,g.id LIMIT ? OFFSET ?').bind(...args,limit,offset).all<AdminGrant>();
  const count=await env.DB.prepare('SELECT count(*) total FROM ticket_grants g'+where).bind(...args).first<{total:number}>();
- return {grants:rows.results.map(presentGrant),total:count!.total,limit,offset};
+ const grants=rows.results.map(g=>viewer==='admin'?presentAdminGrant(g):{...presentGrant(g),reversedAt:g.reversed_at});
+ return {grants,total:count!.total,limit,offset};
+}
+
+function reversalField(value:unknown,max:number) {
+ const raw=typeof value==='string'?value:'';
+ const trimmed=raw.trim();
+ // Bound the allocation before counting Unicode code points, including surrogate pairs.
+ if(!trimmed||trimmed.length>max*2||[...trimmed].length>max||/\p{Cc}/u.test(raw))
+  throw new AppError(400,'INVALID_GRANT_REVERSAL','请填写冲正原因（1–200 个字符）和操作人（1–80 个字符），不得包含控制字符');
+ return trimmed;
+}
+
+export async function reverseGrant(db:D1Database,id:string,input:Record<string,unknown>) {
+ const reason=reversalField(input.reason,200),operator=reversalField(input.operator,80);
+ try {
+  // The balance snapshot and trigger debit share a single serialized D1 statement.
+  await db.prepare(`INSERT INTO ticket_grant_reversals(grant_id,reason,operator,remaining_tickets,purchase_tickets)
+   SELECT g.id,?,?,u.spin_tickets-1-(u.pending_guest_id IS NOT NULL),u.purchase_tickets-1
+   FROM ticket_grants g JOIN users u ON u.id=g.user_id
+   WHERE g.id=? AND NOT EXISTS(SELECT 1 FROM ticket_grant_reversals v WHERE v.grant_id=g.id)`)
+   .bind(reason,operator,id).run();
+ } catch(error) {
+  if(String(error).includes('GRANT_TICKET_SPENT'))
+   throw new AppError(409,'GRANT_TICKET_SPENT','购买抽奖机会已使用，需人工处理，未做任何扣减');
+  throw error;
+ }
+ const row=await db.prepare(`SELECT ${grantFields},v.reason,v.operator,v.remaining_tickets,v.purchase_tickets
+  ${grantFrom} WHERE g.id=?`).bind(id).first<AdminGrant & {remaining_tickets:number;purchase_tickets:number}>();
+ if(!row)throw new AppError(404,'GRANT_NOT_FOUND','找不到这笔发放记录');
+ if(row.reason!==reason||row.operator!==operator)
+  throw new AppError(409,'GRANT_ALREADY_REVERSED','这笔发放已由其他冲正请求处理');
+ return {grant:presentAdminGrant(row),remainingTickets:row.remaining_tickets,purchaseTickets:row.purchase_tickets};
 }
