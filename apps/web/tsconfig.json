@@ -11,6 +11,7 @@
     "noEmit": true
   },
   "files": [
+    "public/js/daily-wheel-effects.js",
     "public/js/daily-wheel-flow.js",
     "public/js/daily-wheel-mock.js",
     "public/js/daily-wheel.js"
