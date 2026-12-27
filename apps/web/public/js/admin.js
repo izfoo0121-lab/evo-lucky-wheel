@@ -9,6 +9,7 @@ let offset = 0;
 let detailRequest = 0;
 let loginButton = null;
 let accessSelected = null, accessSequence = 0, accessSaving = false, grantsSequence = 0, grantOffset = 0;
+let reversal = null;
 const limit = 25;
 function adminErrorText(error) {
   const messages = {
@@ -17,6 +18,10 @@ function adminErrorText(error) {
     INVALID_PHONE: '请输入带国家区号的有效手机号。',
     OTP_CONFIG_MISSING: '测试验证配置不完整。',
     ADMIN_FORBIDDEN: '管理密钥不正确或已失效，请重新输入。',
+    INVALID_GRANT_REVERSAL: '请填写冲正原因（1–200 个字符）和操作人（1–80 个字符），不得包含控制字符。',
+    GRANT_TICKET_SPENT: '购买机会已使用，未做任何扣减，需人工处理。',
+    GRANT_ALREADY_REVERSED: '这笔发放已冲正，请刷新发券记录。',
+    GRANT_NOT_FOUND: '找不到这笔发放，请刷新发券记录。',
     INVALID_ACTIVE_STATUS: '启用状态无效，请刷新后重试。',
     INVALID_BODY: '提交内容无效，请检查后重试。',
     INVALID_PAGINATION: '分页参数无效，请刷新后重试。',
@@ -85,6 +90,9 @@ function logout() {
   $('testOtpForm').reset();
   $('testOtpPanel').hidden = true;
   adminKey = ''; session++; detailRequest++; selected = null;
+  closeReversal();
+  $('reversalOperator').value = '';
+  $('reversalResult').textContent = '';
   $('adminKey').value = ''; $('dashboard').hidden = true; $('loginPanel').hidden = false;
   $('salesRows').replaceChildren(); $('detailRows').replaceChildren(); $('detailsPanel').hidden = true;
   $('createForm').reset(); accessSelected = null; accessSequence++; grantsSequence++; accessSaving = false; $('accessPanel').hidden = true; $('accessForm').reset(); $('allGrantRows').replaceChildren(); $('grantsSummary').textContent = ''; $('grantPageLabel').textContent = ''; status('已退出。');
@@ -144,10 +152,12 @@ async function loadDetails(salesman, nextOffset) {
 $('loginForm').addEventListener('submit', (event) => {
   event.preventDefault();
   if (loginButton) return;
+  const key = $('adminKey').value.trim();
+  if (adminKey) logout();
   const generation = ++session;
   loginButton = event.submitter ?? $('loginForm').querySelector('button[type="submit"]');
   action(loginButton, async () => {
-    adminKey = $('adminKey').value.trim(); $('adminKey').value = '';
+    adminKey = key; $('adminKey').value = '';
     try { await loadSales(); } catch (error) { if (generation === session) adminKey = ''; throw error; }
     if (generation !== session) return;
     $('loginPanel').hidden = true; $('dashboard').hidden = false;
@@ -219,6 +229,100 @@ $('accessForm').addEventListener('submit', event => {
   });
 });
 $('closeAccessBtn').addEventListener('click', () => { accessSequence++; accessSelected = null; $('salesPassword').value = ''; $('accessPanel').hidden = true; });
+
+function updateReversalControls() {
+  const locked = !!reversal?.body, pending = !!reversal?.pending;
+  $('reversalReason').readOnly = $('reversalOperator').readOnly = locked;
+  $('reversalSubmit').disabled = $('reversalCancel').disabled = pending;
+  $('reversalSubmit').textContent = pending ? '正在冲正…' : locked ? '用原内容重试' : '确认冲正';
+  $('reversalCancel').textContent = locked && !pending ? '关闭' : '取消';
+  for (const button of $('allGrantRows').querySelectorAll('button')) button.disabled = locked;
+}
+function closeReversal() {
+  if (!reversal) return;
+  reversal = null;
+  $('reversalForm').hidden = true;
+  $('reversalReason').value = '';
+  $('reversalTarget').textContent = $('reversalStatus').textContent = '';
+  updateReversalControls();
+}
+function openReversal(grant) {
+  if (reversal?.body) return;
+  reversal = { grant, body: null, pending: false };
+  $('reversalResult').textContent = $('reversalStatus').textContent = '';
+  $('reversalReason').value = '';
+  $('reversalTarget').textContent = `${formatClubTime(grant.createdAt)} · 业务员 ${grant.salesmanName} / ${grant.salesmanCode} · 会员 ${grant.memberCode} / ${grant.maskedPhone} · 单号 ${grant.saleReference} / ${grant.purchaseQuantity} 条`;
+  $('reversalForm').hidden = false;
+  $('reversalForm').scrollIntoView({ block: 'center' });
+  $('reversalReason').focus();
+}
+$('reversalCancel').addEventListener('click', () => {
+  if (reversal?.pending) return;
+  if (reversal?.body) $('reversalResult').textContent = `单号 ${reversal.grant.saleReference} 冲正结果未知，请刷新发券记录核对。`;
+  closeReversal();
+});
+function reversalField(raw, max) {
+  const value = raw.trim();
+  return value.length <= max * 2 && [...value].length <= max && !/\p{Cc}/u.test(raw) ? value : '';
+}
+function validReversalReceipt(data, grant, body) {
+  const returned = data?.grant, audit = returned?.reversal;
+  return returned?.id === grant.id && returned.saleReference === grant.saleReference &&
+    returned.memberCode === grant.memberCode && audit?.reason === body.reason && audit.operator === body.operator &&
+    Number.isSafeInteger(audit.createdAt) && audit.createdAt > 0 &&
+    Number.isSafeInteger(data.remainingTickets) && data.remainingTickets >= 0 &&
+    Number.isSafeInteger(data.purchaseTickets) && data.purchaseTickets >= 0;
+}
+const reversalErrors = {
+  INVALID_GRANT_REVERSAL: 400, ADMIN_FORBIDDEN: 403, GRANT_NOT_FOUND: 404,
+  GRANT_TICKET_SPENT: 409, GRANT_ALREADY_REVERSED: 409,
+};
+$('reversalForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!adminKey || !reversal || reversal.pending) return;
+  const current = reversal, { grant } = current;
+  const body = current.body ?? {
+    reason: reversalField($('reversalReason').value, 200),
+    operator: reversalField($('reversalOperator').value, 80),
+  };
+  if (!body.reason || !body.operator) {
+    $('reversalStatus').textContent = adminErrorText({ code: 'INVALID_GRANT_REVERSAL' });
+    return;
+  }
+  if (!confirm(`确认冲正单号 ${grant.saleReference}？\n会员：${grant.memberCode} / ${grant.maskedPhone}\n原因：${body.reason}\n冲正后不可撤销。`)) return;
+  // Preserve the exact request across list changes and uncertain outcomes.
+  current.body = body;
+  current.pending = true;
+  $('reversalReason').value = body.reason;
+  $('reversalOperator').value = body.operator;
+  $('reversalStatus').textContent = '正在冲正…';
+  updateReversalControls();
+  let data, failure;
+  try {
+    data = await apiRequest(`/api/admin/ticket-grants/${encodeURIComponent(grant.id)}/reverse`, {
+      method: 'POST', headers: { 'X-Admin-Key': adminKey }, body,
+    });
+  } catch (error) {
+    const code = error?.code;
+    if (typeof code === 'string' && Object.hasOwn(reversalErrors, code) && reversalErrors[code] === error.status) failure = error;
+  }
+  if (current !== reversal) return;
+  if (failure?.code === 'ADMIN_FORBIDDEN') {
+    logout();
+    status(adminErrorText(failure), true);
+    return;
+  }
+  if (validReversalReceipt(data, grant, body)) {
+    closeReversal();
+    $('reversalResult').textContent = `单号 ${grant.saleReference} 已冲正，冲正后剩余 ${data.remainingTickets} 次抽奖机会。`;
+    return loadGrants(grantOffset);
+  }
+  current.pending = false;
+  if (failure) current.body = null;
+  $('reversalStatus').textContent = failure ? adminErrorText(failure) : '冲正结果未知，请刷新发券记录核对，或用原内容重试。';
+  updateReversalControls();
+});
+
 async function loadGrants(nextOffset = 0) {
   const generation = session, sequence = ++grantsSequence;
   grantOffset = nextOffset; $('grantPreviousBtn').disabled = true; $('grantNextBtn').disabled = true;
@@ -228,7 +332,28 @@ async function loadGrants(nextOffset = 0) {
     const data = await apiRequest(`/api/admin/ticket-grants?limit=${limit}&offset=${nextOffset}${filter ? `&salesmanId=${encodeURIComponent(filter)}` : ''}`, { headers: { 'X-Admin-Key': adminKey } });
     if (generation !== session || sequence !== grantsSequence) return;
     for (const grant of data.grants) {
-      const row = document.createElement('tr'); cell(row, formatClubTime(grant.createdAt)); cell(row, `${grant.salesmanName} / ${grant.salesmanCode}`); cell(row, `${grant.memberCode} / ${grant.maskedPhone}`); cell(row, `${grant.saleReference} / ${grant.purchaseQuantity} 条`); cell(row, `${grant.tickets} 次 / ${grant.reversal ? '已冲正' : grant.reconciliationStatus === 'PENDING' ? '待核对' : grant.reconciliationStatus}`); $('allGrantRows').append(row);
+      const row = document.createElement('tr');
+      cell(row, formatClubTime(grant.createdAt));
+      cell(row, `${grant.salesmanName} / ${grant.salesmanCode}`);
+      cell(row, `${grant.memberCode} / ${grant.maskedPhone}`);
+      cell(row, `${grant.saleReference} / ${grant.purchaseQuantity} 条`);
+      cell(row, `${grant.tickets} 次 / ${grant.reversal ? '已冲正' : grant.reconciliationStatus === 'PENDING' ? '待核对' : grant.reconciliationStatus}`);
+      if (grant.reversal) {
+        const { createdAt, reason, operator } = grant.reversal;
+        cell(row, `${formatClubTime(createdAt)} · 原因：${reason} · 操作人：${operator}`);
+      } else {
+        const control = document.createElement('button');
+        control.type = 'button';
+        control.className = 'btn btn-ghost';
+        control.textContent = '冲正';
+        control.ariaLabel = `冲正单号 ${grant.saleReference}`;
+        control.disabled = !!reversal?.body;
+        control.addEventListener('click', () => {
+          if (generation === session && sequence === grantsSequence) openReversal(grant);
+        });
+        cell(row, '').append(control);
+      }
+      $('allGrantRows').append(row);
     }
     $('grantsSummary').textContent = data.total ? `共 ${data.total} 笔发券记录。` : '暂无发券记录。';
     $('grantPreviousBtn').disabled = nextOffset === 0; $('grantNextBtn').disabled = nextOffset + limit >= data.total;
