@@ -3,16 +3,22 @@ import { bytesToHex, nowSeconds, randomId, sha256Hex, signJwt, timingSafeEqualSt
 import { normalizeSalesCode } from './salesman.service.ts';
 import type { Env } from '../types.ts';
 
-type Access = {id:string;code:string;name:string;is_active:number;password_hash:string|null;password_salt:string|null;token_version:number|null;daily_limit:number;total_limit:number;daily_used:number;total_used:number};
+type Access = {id:string;code:string;name:string;is_active:number;telegram_user_id?:string|null;password_hash:string|null;password_salt:string|null;token_version:number|null;daily_limit:number;total_limit:number;daily_used:number;total_used:number};
 export function singaporeDay(now=nowSeconds()) { return new Date((now+8*3600)*1000).toISOString().slice(0,10); }
-export async function getAccess(env:Env,id:string) {
- const row=await env.DB.prepare(`SELECT s.id,s.code,s.name,s.is_active,a.password_hash,a.password_salt,a.token_version,COALESCE(a.daily_limit,0) daily_limit,COALESCE(a.total_limit,0) total_limit,
+export async function getAccess(env:Env,id:string,viewer:'salesman'|'admin'='salesman') {
+ // As in listSalesmen, admin reads also work on historical schemas without the binding column.
+ const fields=viewer==='admin'?'s.*':'s.id,s.code,s.name,s.is_active';
+ const row=await env.DB.prepare(`SELECT ${fields},a.password_hash,a.password_salt,a.token_version,COALESCE(a.daily_limit,0) daily_limit,COALESCE(a.total_limit,0) total_limit,
  (SELECT count(*) FROM ticket_grants WHERE salesman_id=s.id) total_used,
  (SELECT count(*) FROM ticket_grants WHERE salesman_id=s.id AND singapore_day=?) daily_used
  FROM salesmen s LEFT JOIN salesman_access a ON a.salesman_id=s.id WHERE s.id=?`).bind(singaporeDay(),id).first<Access>();
  if(!row) throw new AppError(404,'SALESMAN_NOT_FOUND','Salesman not found');return row;
 }
 export function presentAccess(a:Access) {return {id:a.id,code:a.code,name:a.name,dailyLimit:a.daily_limit,totalLimit:a.total_limit,dailyUsed:a.daily_used,totalUsed:a.total_used,remainingToday:Math.max(0,a.daily_limit-a.daily_used),remainingTotal:Math.max(0,a.total_limit-a.total_used),passwordConfigured:!!a.password_hash,loginEnabled:!!a.password_hash && a.is_active===1};}
+export async function getAdminAccess(env:Env,id:string) {
+ const row=await getAccess(env,id,'admin');
+ return {salesman:{...presentAccess(row),telegramUserId:row.telegram_user_id ?? null}};
+}
 async function passwordHash(password:string,salt:string) {
  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveBits']);
  return bytesToHex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new TextEncoder().encode(salt),iterations:100000},key,256));
@@ -23,7 +29,7 @@ export async function updateAccess(env:Env,id:string,input:Record<string,unknown
  if(input.password!==undefined && (typeof input.password!=='string' || input.password.length<12 || input.password.length>128)) throw new AppError(400,'INVALID_PASSWORD','Password must be 12-128 characters');
  const salt=input.password===undefined?null:randomId();const hash=salt?await passwordHash(input.password as string,salt):null;
  await env.DB.prepare(`INSERT INTO salesman_access(salesman_id,password_hash,password_salt,daily_limit,total_limit) VALUES(?,?,?,?,?) ON CONFLICT(salesman_id) DO UPDATE SET daily_limit=excluded.daily_limit,total_limit=excluded.total_limit,password_hash=COALESCE(excluded.password_hash,salesman_access.password_hash),password_salt=COALESCE(excluded.password_salt,salesman_access.password_salt),token_version=salesman_access.token_version+CASE WHEN excluded.password_hash IS NULL THEN 0 ELSE 1 END`).bind(id,hash,salt,input.dailyLimit,input.totalLimit).run();
- return {salesman:presentAccess(await getAccess(env,id))};
+ return getAdminAccess(env,id);
 }
 export async function admitRate(env:Env,bucket:string,limit:number,seconds:number) {
  const now=nowSeconds();
@@ -49,6 +55,10 @@ export async function findCustomer(env:Env,raw:unknown) {
  if(!user) throw new AppError(404,'CUSTOMER_NOT_FOUND','Active phone-verified customer not found');
  return {id:user.id,memberCode:user.referral_code,maskedPhone:'*******'+user.phone_e164.slice(-4)};
 }
+export const saleReferencePattern = /^[A-Za-z0-9][A-Za-z0-9 _./-]{2,79}$/;
+export function isTemporaryReference(reference:string) {
+ return /^TMP(?:[-_./ ]|[0-9A-F]{32}$)/.test(reference.toUpperCase());
+}
 export function normalizeSaleReference(reference:string) {
  return reference.trim().toUpperCase().replace(/[-_./ ]/g,'');
 }
@@ -68,7 +78,7 @@ const duplicateReference=()=>new AppError(409,'SALE_REFERENCE_EXISTS','This purc
 export async function createGrant(env:Env,id:string,version:number,input:Record<string,unknown>,key:string|undefined) {
  if(!key||!/^[A-Za-z0-9_-]{8,128}$/.test(key)) throw new AppError(400,'INVALID_IDEMPOTENCY_KEY','Idempotency-Key must be 8-128 letters, digits, hyphens or underscores');
  const code=memberCode(input.memberCode);
- if(typeof input.saleReference!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 _./-]{2,79}$/.test(input.saleReference.trim())) throw new AppError(400,'INVALID_SALE_REFERENCE','Sale reference must be 3-80 ASCII characters');
+ if(typeof input.saleReference!=='string'||!saleReferencePattern.test(input.saleReference.trim())) throw new AppError(400,'INVALID_SALE_REFERENCE','Sale reference must be 3-80 ASCII characters');
  const reference=input.saleReference.trim().toUpperCase();
  if(!Number.isSafeInteger(input.purchaseQuantity)||Number(input.purchaseQuantity)<1||Number(input.purchaseQuantity)>1000000) throw new AppError(400,'INVALID_PURCHASE_QUANTITY','Purchase quantity must be 1-1000000');
  const replay=async()=>{
@@ -80,7 +90,7 @@ export async function createGrant(env:Env,id:string,version:number,input:Record<
   return {grant:presentGrant(g),replayed:true};
  };
  const existing=await replay();if(existing)return existing;
- if(/^TMP(?:[-_./ ]|[0-9A-F]{32}$)/.test(reference))
+ if(isTemporaryReference(reference))
   throw new AppError(400,'TEMPORARY_REFERENCE_NOT_ALLOWED','暂不支持临时单号发放，请使用正式单号');
  const user=await findCustomer(env,code);const grantId=randomId('grant'),now=nowSeconds();
  try {

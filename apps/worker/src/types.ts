@@ -23,6 +23,8 @@ export interface Env {
   TG_BOT_TOKEN?: string;
   TG_BOT_USERNAME?: string;
   TG_WEBHOOK_SECRET?: string;
+  INVOICE_CHECK_MODE?: string;
+  INVOICE_CHECKER_KEY?: string;
   TG_CHANNEL_ID?: string;
   TG_CHANNEL_URL?: string;
   TG_SUPPORT_URL?: string;

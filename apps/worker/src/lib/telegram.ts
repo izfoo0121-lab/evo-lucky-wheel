@@ -176,6 +176,67 @@ export class TelegramRejected extends Error {
   readonly retryAfter:number;
 }
 
+export async function downloadTelegramFile(env: Env, fileId: string) {
+  const token = env.TG_BOT_TOKEN;
+  if (!token || env.TG_API_MODE !== 'real') throw new AppError(503,'TG_CONFIG_MISSING','Bot not configured');
+  const unavailable = () => new AppError(502,'TELEGRAM_FILE_UNAVAILABLE','Telegram file unavailable');
+  try {
+    const info = await fetch(`https://api.telegram.org/bot${token}/getFile`, {
+      method:'POST', redirect:'manual', signal:AbortSignal.timeout(5000),
+      headers:{'Content-Type':'application/json'}, body:JSON.stringify({file_id:fileId}),
+    });
+    if (info.status !== 200) {
+      await info.body?.cancel();
+      throw unavailable();
+    }
+    const data = await info.json() as {ok?:boolean;result?:{file_path?:unknown}};
+    const path = data?.result?.file_path;
+    if (data?.ok !== true || typeof path !== 'string' || path.includes('..') ||
+        !path.split('/').every(part=>/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(part))) throw unavailable();
+
+    // A single fetch deadline also aborts the body. Time only the wait for headers
+    // and each upstream read, never total transfer time or downstream backpressure.
+    const abort = new AbortController();
+    const deadline = () => setTimeout(()=>abort.abort(),15000);
+    const timer = deadline();
+    const file = await fetch(`https://api.telegram.org/file/bot${token}/${path}`, {
+      redirect:'manual', signal:abort.signal,
+    }).finally(()=>clearTimeout(timer));
+    if (file.status !== 200 || !file.body) {
+      await file.body?.cancel();
+      throw unavailable();
+    }
+    const reader = file.body.getReader();
+    const readChunk = () => {
+      const timer = deadline();
+      return reader.read().finally(()=>clearTimeout(timer));
+    };
+    // Wait for the first chunk so a failure before any bytes arrive still returns HTTP 502.
+    const first = await readChunk();
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (first.done) controller.close();
+        else controller.enqueue(first.value);
+      },
+      async pull(controller) {
+        try {
+          const { done, value } = await readChunk();
+          if (done) controller.close();
+          else controller.enqueue(value);
+        } catch {
+          // Headers may already be committed. Never propagate upstream error text.
+          controller.error(unavailable());
+        }
+      },
+      async cancel() {
+        await reader.cancel().catch(()=>{});
+      },
+    });
+  } catch {
+    throw unavailable();
+  }
+}
+
 export async function sendTelegramMessage(
   chatId: string | number,
   text: string,

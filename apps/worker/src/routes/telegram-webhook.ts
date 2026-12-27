@@ -3,6 +3,7 @@ import { AppError } from '../db/helpers.ts';
 import { timingSafeEqualStr } from '../lib/crypto.ts';
 import { sendTelegramMessage, TelegramRejected } from '../lib/telegram.ts';
 import { clubUrl, parseCommand, telegramMenu } from '../lib/telegram-menu.ts';
+import { parseInvoiceDocument, prepareInvoiceReply } from '../services/invoice-checker.service.ts';
 import { deferTelegramChat, rejectTelegramAlerts, setTelegramAlerts, type TelegramConsent } from '../services/telegram-alerts.ts';
 import type { AppContextEnv } from '../middleware/auth.ts';
 
@@ -26,6 +27,7 @@ interface TelegramUpdate {
       type: string;
     };
     text?: string;
+    document?: unknown;
     forward_origin?: unknown;
     forward_date?: number;
     is_automatic_forward?: boolean;
@@ -56,13 +58,15 @@ telegramWebhookRoutes.post('/', async (c) => {
   }
   if (message?.chat?.type !== 'private' ||
       !Number.isSafeInteger(message.chat.id) || message.chat.id <= 0 ||
-      message.from?.id !== message.chat.id || message.from.is_bot || typeof message.text !== 'string' ||
+      message.from?.id !== message.chat.id || message.from.is_bot ||
       (message.date !== undefined && (!Number.isSafeInteger(message.date) || message.date <= 0))) {
     return c.json({ ok: true });
   }
 
   const env = c.env;
-  const parsed = parseCommand(message.text, env.TG_BOT_USERNAME);
+  const parsed = message.document !== undefined
+    ? env.INVOICE_CHECK_MODE === 'shadow' && parseInvoiceDocument(message.message_id, message.document)
+    : typeof message.text === 'string' && parseCommand(message.text, env.TG_BOT_USERNAME);
   if (!parsed) return c.json({ ok: true });
   const { command, arg } = parsed;
   if ((command === 'notify' || command === 'stop') && (
@@ -79,7 +83,7 @@ telegramWebhookRoutes.post('/', async (c) => {
     throw new AppError(503, 'TG_CONFIG_MISSING', 'Bot not configured');
   }
   // Unsubscribing must still work if the Mini App URL is missing or being changed.
-  const url = command === 'stop' || command === 'channel' ? null : clubUrl(env, arg);
+  const url = command === 'invoice' || command === 'stop' || command === 'channel' ? null : clubUrl(env, arg);
 
   const db = env.DB;
   const chatId = String(message.chat.id);
@@ -110,7 +114,9 @@ telegramWebhookRoutes.post('/', async (c) => {
     const alerts = command === 'notify' || command === 'stop'
       ? await setTelegramAlerts(db, chatId, command === 'notify', update_id, message.date)
       : undefined;
-    const { text, markup } = telegramMenu(env, url, command, alerts);
+    const { text, markup } = command === 'invoice'
+      ? await prepareInvoiceReply(db, update_id, chatId, parsed)
+      : telegramMenu(env, url, command, alerts);
     const attempt = await db.prepare(`UPDATE telegram_updates SET sent=-1
       WHERE update_id=? AND received_at=? AND sent=0
       RETURNING (SELECT p.command_date FROM telegram_alert_settings p WHERE p.chat_id=?) AS consent_date,

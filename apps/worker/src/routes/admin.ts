@@ -3,9 +3,9 @@ import { voucherSettings } from '../services/voucher-codes.ts';
 import { controls, readPool, publishPool } from '../services/club-pools.ts';
 import { readPrizeDrafts, savePrizeDrafts } from '../services/prize-drafts.ts';
 import { latestOwnerCode, ownerOtp } from '../lib/staging-otp.ts';
-import { getAccess, presentAccess, updateAccess, listGrants, reverseGrant } from '../services/ticket-grants.service.ts';
+import { getAdminAccess, updateAccess, listGrants, reverseGrant } from '../services/ticket-grants.service.ts';
 import { AppError } from '../db/helpers.ts';
-import { createSalesman, listAcquisitions, listSalesmen, updateSalesman } from '../services/salesman.service.ts';
+import { bindSalesmanTelegram, createSalesman, listAcquisitions, listSalesmen, updateSalesman } from '../services/salesman.service.ts';
 import { Hono } from 'hono';
 import { requireAdminKey, type AppContextEnv } from '../middleware/auth.ts';
 import { settleMatureCommissions } from '../services/wallet.service.ts';
@@ -102,6 +102,10 @@ adminRoutes.post('/reclaim-guest-holds', async (c) => {
 adminRoutes.get('/salesmen', async (c) => c.json(await listSalesmen(c.env)));
 adminRoutes.post('/salesmen', async (c) => c.json(await createSalesman(c.env, await readObject(c.req)), 201));
 adminRoutes.put('/salesmen/:id', async (c) => c.json(await updateSalesman(c.env, c.req.param('id'), await readObject(c.req))));
+adminRoutes.put('/salesmen/:id/telegram', async c => {
+  const body = await c.req.json<{telegramUserId?:unknown}>().catch(() => null);
+  return c.json(await bindSalesmanTelegram(c.env,c.req.param('id'),body?.telegramUserId));
+});
 adminRoutes.get('/salesmen/:id/acquisitions', async (c) => c.json(await listAcquisitions(c.env, c.req.param('id'), c.req.query('limit'), c.req.query('offset'))));
 
 async function readObject(req: { json: () => Promise<unknown> }): Promise<Record<string, unknown>> {
@@ -111,7 +115,7 @@ async function readObject(req: { json: () => Promise<unknown> }): Promise<Record
   return body as Record<string, unknown>;
 }
 
-adminRoutes.get('/salesmen/:id/access', async c => c.json({salesman:presentAccess(await getAccess(c.env,c.req.param('id')))}));
+adminRoutes.get('/salesmen/:id/access', async c => c.json(await getAdminAccess(c.env,c.req.param('id'))));
 adminRoutes.put('/salesmen/:id/access', async c => c.json(await updateAccess(c.env,c.req.param('id'),await readObject(c.req))));
 adminRoutes.get('/ticket-grants', async c => c.json(await listGrants(c.env,c.req.query('salesmanId'),c.req.query('limit'),c.req.query('offset'),'admin')));
 adminRoutes.post('/ticket-grants/:id/reverse', async c =>

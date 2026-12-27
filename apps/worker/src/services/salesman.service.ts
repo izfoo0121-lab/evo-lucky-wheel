@@ -2,7 +2,7 @@ import { AppError } from '../db/helpers.ts';
 import { nowSeconds, randomCode, randomId } from '../lib/crypto.ts';
 import type { Env } from '../types.ts';
 
-type SalesmanRow = { id: string; code: string; name: string; is_active: number; created_at: number; verified_count: number };
+type SalesmanRow = { id: string; code: string; name: string; is_active: number; created_at: number; verified_count: number; telegram_user_id: string | null };
 const selectSalesmen = `SELECT s.*, (SELECT count(*) FROM salesman_acquisitions a WHERE a.salesman_id = s.id) AS verified_count FROM salesmen s`;
 
 export function normalizeSalesCode(value: unknown): string {
@@ -25,7 +25,7 @@ function inviteUrl(env: Env, code: string) {
 }
 
 function present(env: Env, row: SalesmanRow) {
-  return {id:row.id,code:row.code,name:row.name,isActive:row.is_active === 1,createdAt:row.created_at,inviteUrl:inviteUrl(env,row.code),verifiedCount:row.verified_count};
+  return {id:row.id,code:row.code,name:row.name,isActive:row.is_active === 1,createdAt:row.created_at,inviteUrl:inviteUrl(env,row.code),verifiedCount:row.verified_count,telegramUserId:row.telegram_user_id};
 }
 
 async function getSalesman(env: Env, id: string) {
@@ -58,6 +58,22 @@ export async function updateSalesman(env: Env, id: string, input: { isActive?: u
   return {salesman:present(env,await getSalesman(env,id))};
 }
 
+export async function bindSalesmanTelegram(env: Env, id: string, telegramUserId: unknown) {
+  if (telegramUserId !== null && (typeof telegramUserId !== 'string' ||
+      !/^[1-9][0-9]{0,15}$/.test(telegramUserId) || !Number.isSafeInteger(Number(telegramUserId)))) {
+    throw new AppError(400,'INVALID_TELEGRAM_ID','Expected a positive Telegram user ID as a string or null');
+  }
+  // The unique index arbitrates concurrent bindings. A skipped update on an existing row is a conflict.
+  const row = await env.DB.prepare(`UPDATE OR IGNORE salesmen SET telegram_user_id=? WHERE id=?
+    RETURNING *, (SELECT count(*) FROM salesman_acquisitions WHERE salesman_id=?) AS verified_count`)
+    .bind(telegramUserId,id,id).first<SalesmanRow>();
+  if (!row) {
+    await getSalesman(env,id);
+    throw new AppError(409,'TELEGRAM_ID_IN_USE','Telegram ID already in use');
+  }
+  return {salesman:present(env,row)};
+}
+
 export async function listAcquisitions(env: Env, id: string, rawLimit?: string, rawOffset?: string) {
   const limit = rawLimit === undefined ? 25 : Number(rawLimit);
   const offset = rawOffset === undefined ? 0 : Number(rawOffset);
@@ -66,5 +82,5 @@ export async function listAcquisitions(env: Env, id: string, rawLimit?: string, 
   }
   const row = await getSalesman(env,id);
   const result = await env.DB.prepare('SELECT user_id, phone_e164, verified_at FROM salesman_acquisitions WHERE salesman_id = ? ORDER BY verified_at DESC, user_id LIMIT ? OFFSET ?').bind(id,limit,offset).all<{user_id:string;phone_e164:string;verified_at:number}>();
-  return {salesman:{id:row.id,code:row.code,name:row.name},acquisitions:result.results.map(a=>({userId:a.user_id,maskedPhone:'*******'+a.phone_e164.slice(-4),verifiedAt:a.verified_at})),total:row.verified_count,limit,offset};
+  return {salesman:{id:row.id,code:row.code,name:row.name,telegramUserId:row.telegram_user_id},acquisitions:result.results.map(a=>({userId:a.user_id,maskedPhone:'*******'+a.phone_e164.slice(-4),verifiedAt:a.verified_at})),total:row.verified_count,limit,offset};
 }

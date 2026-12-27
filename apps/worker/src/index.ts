@@ -8,6 +8,7 @@ import { adminRoutes } from './routes/admin.ts';
 import { agentRoutes } from './routes/agent.ts';
 import { authRoutes } from './routes/auth.ts';
 import { dailyWheelRoutes } from './routes/daily-wheel.ts';
+import { invoiceCheckerRoutes } from './routes/invoice-checker.ts';
 import { taskRoutes } from './routes/tasks.ts';
 import { telegramWebhookRoutes } from './routes/telegram-webhook.ts';
 import { walletRoutes } from './routes/wallet.ts';
@@ -17,6 +18,11 @@ import { reclaimExpiredGuestHolds } from './services/wheel.service.ts';
 import type { Env } from './types.ts';
 
 export const app = new Hono<AppContextEnv>();
+
+app.use('/api/invoice-checker/*', async (c,next) => {
+  await next();
+  c.header('Cache-Control','private, no-store');
+});
 
 app.use(
   '/api/*',
@@ -88,6 +94,7 @@ app.route('/api/tasks', taskRoutes);
 app.route('/api/wallet', walletRoutes);
 app.route('/api/agent', agentRoutes);
 app.route('/api/admin', adminRoutes);
+app.route('/api/invoice-checker', invoiceCheckerRoutes);
 app.route('/api/salesman', salesmanRoutes);
 app.route('/webhook/telegram', telegramWebhookRoutes);
 
