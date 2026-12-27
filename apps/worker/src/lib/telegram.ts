@@ -34,7 +34,8 @@ export interface TelegramLoginWidgetPayload {
 export async function verifyTelegramMiniAppInitData(
   initData: string,
   botToken: string,
-  maxAgeSeconds = 900
+  maxAgeSeconds = 900,
+  requestTimeSeconds?: number
 ): Promise<VerifiedTelegramUser | null> {
   const params = new URLSearchParams(initData);
   const hash = params.get('hash');
@@ -42,7 +43,7 @@ export async function verifyTelegramMiniAppInitData(
   if (!hash || !authDateStr) return null;
 
   const authDate = Number(authDateStr);
-  if (!Number.isFinite(authDate) || authDate > nowSeconds() + 60) {
+  if (!Number.isFinite(authDate) || authDate > (requestTimeSeconds ?? nowSeconds()) + 60) {
     return null;
   }
 
@@ -61,7 +62,7 @@ export async function verifyTelegramMiniAppInitData(
     return null;
   }
 
-  if (nowSeconds() - authDate > maxAgeSeconds) {
+  if ((requestTimeSeconds ?? nowSeconds()) - authDate > maxAgeSeconds) {
     throw new AppError(401, 'TG_PROOF_EXPIRED', 'Reopen the Mini App to refresh Telegram authorization');
   }
 

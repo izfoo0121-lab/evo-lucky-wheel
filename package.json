@@ -16,6 +16,6 @@
     "dev:worker": "npm --workspace=apps/worker run dev",
     "dev:web": "npm --workspace=apps/web run dev",
     "test": "npm --workspace=apps/worker run test",
-    "typecheck": "npm --workspace=apps/worker run typecheck"
+    "typecheck": "npm --workspace=apps/worker run typecheck && npm --workspace=apps/web run typecheck"
   }
 }

@@ -7,6 +7,7 @@ import { salesmanRoutes } from './routes/salesman.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { agentRoutes } from './routes/agent.ts';
 import { authRoutes } from './routes/auth.ts';
+import { dailyWheelRoutes } from './routes/daily-wheel.ts';
 import { taskRoutes } from './routes/tasks.ts';
 import { telegramWebhookRoutes } from './routes/telegram-webhook.ts';
 import { walletRoutes } from './routes/wallet.ts';
@@ -81,6 +82,7 @@ app.get('/api/health', async (c) => {
 });
 
 app.route('/api/auth', authRoutes);
+app.route('/api/daily-wheel', dailyWheelRoutes);
 app.route('/api/wheel', wheelRoutes);
 app.route('/api/tasks', taskRoutes);
 app.route('/api/wallet', walletRoutes);
