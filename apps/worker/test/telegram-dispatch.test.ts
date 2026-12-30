@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test, {type TestContext} from 'node:test';
 import worker, {app} from '../src/index.ts';
 import {signJwt} from '../src/lib/crypto.ts';
+import {redeemCouponAndAccrueCommission} from '../src/services/agent.service.ts';
 import {createSalesman} from '../src/services/salesman.service.ts';
 import {dispatchTelegramAlerts,setTelegramAlerts} from '../src/services/telegram-alerts.ts';
 import {createGrant,updateAccess} from '../src/services/ticket-grants.service.ts';
+import {calendar} from '../src/services/weekly-data.ts';
 import {createD1Shim,createTestEnv,wheelPreview} from './d1-test-utils.ts';
 
 async function setup(t:TestContext) {
@@ -36,8 +38,62 @@ async function setup(t:TestContext) {
     method:'POST',headers:{Authorization:'Bearer '+token,'Idempotency-Key':'spin-test-1'},
     body:JSON.stringify({preview}),
   },env,ctx as any);
-  const cron=()=>worker.scheduled({cron:'*/5 * * * *'} as ScheduledEvent,env,ctx as any);
+  const cron=(schedule='*/5 * * * *')=>worker.scheduled({cron:schedule} as ScheduledEvent,env,ctx as any);
   return {messages,sqlite,db,env,queue,state,spin,cron,jobs,subscribedAt,respond:(fn:typeof reply)=>{reply=fn;}};
+}
+
+for(const [environment,schedule,alerts,business] of [
+  ['production','*/5 * * * *',true,false],
+  ['staging','*/5 * * * *',true,false],
+  ['production','0 * * * *',false,true],
+  ['staging','0 * * * *',false,false],
+] as const){
+  for(const weekly of [false,true]) {
+    test(`scheduled ${environment} ${schedule} routes alerts, weekly info (enabled: ${weekly}) and business jobs`,async t=>{
+      const s=await setup(t);
+      s.env.APP_ENV=environment;
+      s.env.TG_WEEKLY_OWNER_IDS=weekly?'84':undefined;
+      t.mock.method(Date,'now',()=>s.subscribedAt*1000);
+      // A current draft keeps the hourly tick offline. All four jobs have work due.
+      s.sqlite.prepare(`INSERT INTO weekly_issue(week,token,stage,body,until_at,touched)
+        VALUES(?,'draft-token','draft','Scheduled bulletin',unixepoch()+900,unixepoch())`).run(calendar(s.subscribedAt).week);
+      s.sqlite.exec(`INSERT INTO weekly_queue(week,token,chat_id,kind,state)
+        SELECT week,token,'84','owner','pending' FROM weekly_issue`);
+      s.queue();
+      s.sqlite.exec(`
+        INSERT INTO guest_spin_claims(id,claim_token,guest_fingerprint,prize_id,expires_at,created_at,gate_revision)
+          VALUES('hold','claim','browser','club_0_0',2,1,1);
+        UPDATE wheel_prizes SET stock_reserved=1 WHERE id='club_0_0';
+        INSERT INTO users(id,referral_code,referred_by_user_id,created_at,updated_at)
+          VALUES('customer','CUSTOMER','user_demo_ref',1,1);
+        INSERT INTO coupons(id,code,user_id,prize_id,title,expires_at,created_at)
+          VALUES('legacy','LEGACY','customer','prize_cash_5','Test',unixepoch()+900,1);
+      `);
+      await redeemCouponAndAccrueCommission(s.env,{
+        agentId:'agent_demo_01',couponCode:'LEGACY',dealAmountCents:5000,idempotencyKey:'scheduled-test'
+      });
+      await s.cron(schedule);
+      // Both schedules register weeklyTick, which returns immediately when disabled.
+      assert.equal(s.jobs.length,1+Number(alerts)+Number(business));
+      await Promise.all(s.jobs);
+      assert.equal(s.messages.length,Number(alerts)+Number(weekly));
+      assert.equal(s.messages.filter(m=>m.chat_id==='42').length,Number(alerts));
+      assert.equal(s.state().state,alerts?'sent':'pending');
+      const drafts=s.messages.filter(m=>m.chat_id==='84');
+      assert.equal(drafts.length,Number(weekly));
+      if(weekly) assert.match(drafts[0].text,/Scheduled bulletin/);
+      assert.equal(s.sqlite.prepare("SELECT state FROM weekly_queue WHERE chat_id='84'").get()!.state,weekly?'sent':'pending');
+      const hold=s.sqlite.prepare(`SELECT h.status,p.stock_reserved FROM guest_spin_claims h
+        JOIN wheel_prizes p ON p.id=h.prize_id WHERE h.id='hold'`).get()!;
+      assert.equal(hold.status,business?'EXPIRED':'PENDING_AUTH');
+      assert.equal(hold.stock_reserved,business?0:1);
+      const commission=s.sqlite.prepare(`SELECT c.status,w.pending_cents,w.available_cents FROM commissions c
+        JOIN wallet_accounts w ON w.user_id=c.beneficiary_user_id WHERE c.source_user_id='customer'`).get()!;
+      assert.equal(commission.status,business?'AVAILABLE':'PENDING');
+      assert.equal(commission.pending_cents,business?0:400);
+      assert.equal(commission.available_cents,business?400:0);
+    });
+  }
 }
 
 test('a real spin responds before the Telegram job completes; retries of the spin do not send twice',async t=>{

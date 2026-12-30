@@ -1,6 +1,6 @@
 import { AppError } from '../db/helpers.ts';
 import { hmacSha256Hex, randomId } from '../lib/crypto.ts';
-import { admitRate, normalizeSaleReference } from './ticket-grants.service.ts';
+import { admitRate, isTemporaryReference, normalizeSaleReference, saleReferencePattern } from './ticket-grants.service.ts';
 import type { Env } from '../types.ts';
 
 type Input = Record<string,unknown>;
@@ -45,16 +45,16 @@ export async function lockVoucher(env:Env,seller:string,version:number,body:Inpu
 
 export async function confirmVoucher(env:Env,seller:string,version:number,id:string,body:Input) {
   const {quantity,amountCents,stacked,memberCode,saleReference}=body;
-  if(typeof saleReference!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 _./-]{2,79}$/.test(saleReference.trim())||
+  if(typeof saleReference!=='string'||!saleReferencePattern.test(saleReference.trim())||
     typeof memberCode!=='string'||typeof stacked!=='boolean'||body.confirmed!==true||
     typeof quantity!=='number'||!Number.isSafeInteger(quantity)||quantity<1||quantity>1000000||
     typeof amountCents!=='number'||!Number.isSafeInteger(amountCents)||amountCents<1||amountCents>100000000)
     throw invalid();
   const invoice=saleReference.trim().toUpperCase();
-  if(/^TMP-[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}$/.test(invoice)) throw invalid();
+  const temporary=isTemporaryReference(invoice);
   const referenceKey=normalizeSaleReference(invoice);
-  // The lock ID is also the immutable receipt / idempotency key.
-  const result=await env.DB.prepare(`INSERT INTO club_redemptions
+  // Temporary invoices can only replay an existing receipt under the same lock ID.
+  const result=temporary ? null : await env.DB.prepare(`INSERT INTO club_redemptions
     (id,coupon_id,salesman_id,user_id,member_code,sale_reference,purchase_quantity,amount_cents,discount_cents,stacked)
     SELECT l.id,c.id,l.salesman_id,l.user_id,u.referral_code,?,?,?,c.discount_cents,?
     FROM live_club_locks l JOIN coupons c ON c.id=l.coupon_id JOIN users u ON u.id=l.user_id
@@ -62,23 +62,25 @@ export async function confirmVoucher(env:Env,seller:string,version:number,id:str
     WHERE l.id=? AND l.salesman_id=? AND l.token_version=? AND u.referral_code=?
     AND ?>=coalesce(t.min_units,1) AND (?=0 OR t.stackable=1 OR t.coupon_id IS NULL)
     AND ?>=max(c.min_spend_cents,c.discount_cents) AND c.discount_cents>0 AND c.discount_bps=0
+    AND NOT EXISTS(SELECT 1 FROM club_redemption_invoices WHERE reference_key=?)
     AND NOT EXISTS(SELECT 1 FROM active_ticket_grant_invoices g WHERE g.reference_key=?
       AND (g.user_id<>l.user_id OR g.salesman_id<>l.salesman_id OR g.purchase_quantity<>?))
     ON CONFLICT DO NOTHING`)
     .bind(invoice,quantity,amountCents,Number(stacked),id,seller,version,memberCode,quantity,Number(stacked),
-      amountCents,referenceKey,quantity).run();
+      amountCents,referenceKey,referenceKey,quantity).run();
   const receipt=await env.DB.prepare(`SELECT ${receiptFields} FROM club_redemptions r
     JOIN salesmen s ON s.id=r.salesman_id WHERE r.id=? AND r.salesman_id=?`).bind(id,seller).first<Receipt>();
   if(receipt){
     if(receipt.sale_reference!==invoice||receipt.member_code!==memberCode||receipt.purchase_quantity!==quantity||
       receipt.amount_cents!==amountCents||receipt.stacked!==Number(stacked)) throw mismatch();
-    return {receipt,replayed:!result.meta.changes};
+    return {receipt,replayed:!result?.meta.changes};
   }
+  if(temporary) throw invalid();
   if(!await env.DB.prepare('SELECT 1 FROM live_club_locks WHERE id=? AND salesman_id=? AND token_version=?')
     .bind(id,seller,version).first()) throw unavailable();
-  if(await env.DB.prepare(`SELECT 1 FROM club_redemptions WHERE sale_reference=? UNION ALL
+  if(await env.DB.prepare(`SELECT 1 FROM club_redemption_invoices WHERE reference_key=? UNION ALL
     SELECT 1 FROM active_ticket_grant_invoices WHERE reference_key=? AND (member_code<>? OR salesman_id<>? OR purchase_quantity<>?)`)
-    .bind(invoice,referenceKey,memberCode,seller,quantity).first()) throw mismatch();
+    .bind(referenceKey,referenceKey,memberCode,seller,quantity).first()) throw mismatch();
   throw invalid();
 }
 

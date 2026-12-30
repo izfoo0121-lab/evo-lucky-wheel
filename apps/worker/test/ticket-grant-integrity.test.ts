@@ -8,6 +8,8 @@ import { createSalesmanFlow, salesmanErrorText } from '../../web/public/js/sales
 import { createD1Shim, createTestEnv, wheelPreview } from './d1-test-utils.ts';
 
 const variants = ['INV-001','INV001','inv 001','INV_001','INV/001','INV.001'];
+const hex='0123456789abcdef'.repeat(2);
+const temporaryReferences=['tmp-001','TMP_001','Tmp.001','TMP/001','tMp 001','TMP'+hex,'TMP-00000000-0000-0000-0000-000000000001'];
 const audit = { reason:'会员编号有误', operator:'OPERATOR_A' };
 const purchase = { memberCode:'MEMBER_A', saleReference:'INV-001', purchaseQuantity:3 };
 
@@ -23,8 +25,8 @@ async function ok(response:Response) {
   return await response.json() as any;
 }
 
-async function fixture(t:TestContext, upgrade=false) {
-  const {sqlite,db} = upgrade ? createD1Shim('0016') : createD1Shim();
+async function fixture(t:TestContext, beforeMigration?:string) {
+  const {sqlite,db} = createD1Shim(beforeMigration);
   t.after(()=>sqlite.close());
   const env = createTestEnv(db);
   sqlite.exec(`
@@ -55,6 +57,8 @@ async function fixture(t:TestContext, upgrade=false) {
   const balance = () => sqlite.prepare("SELECT spin_tickets,purchase_tickets,intro_available,updated_at FROM users WHERE id='MEMBER_A'").get()!;
   const snapshot = () => ['users','ticket_grants','ticket_grant_references','ticket_grant_reversals','telegram_alerts','wheel_spins']
     .map(table=>sqlite.prepare('SELECT * FROM '+table+' ORDER BY 1,2').all());
+  const voucherSnapshot = () => ['club_redemptions','coupons','voucher_codes','club_locks']
+    .map(table=>sqlite.prepare('SELECT * FROM '+table+' ORDER BY id').all());
   const count = (table:string) => sqlite.prepare('SELECT count(*) n FROM '+table).get()!.n;
   const notification = (id:string) => sqlite.prepare("SELECT state FROM telegram_alerts WHERE kind='GRANT' AND source_id=?").get(id)?.state;
   const lock = async (id='COUPON_A') => {
@@ -67,7 +71,7 @@ async function fixture(t:TestContext, upgrade=false) {
       memberCode:'MEMBER_A',quantity,saleReference,amountCents:5100,stacked:false,confirmed:true
     });
   };
-  return {sqlite,db,env,request,grant,reverse,spin,lock,balance,count,notification,snapshot,seller,member};
+  return {sqlite,db,env,request,grant,reverse,spin,lock,balance,count,notification,snapshot,voucherSnapshot,seller,member};
 }
 
 test('temporary references are rejected before submission or mutation, with the same message',async t=>{
@@ -75,8 +79,7 @@ test('temporary references are rejected before submission or mutation, with the 
   const before=s.snapshot();
   const message='暂不支持临时单号发放，请使用正式单号';
   const flow=createSalesmanFlow({key:()=>assert.fail('unexpected request key'),api:()=>assert.fail('unexpected post')});
-  const hex='0123456789abcdef'.repeat(2);
-  for(const ref of ['tmp-001','TMP_001','Tmp.001','TMP/001','tMp 001','TMP'+hex,'TMP-00000000-0000-0000-0000-000000000001']){
+  for(const ref of temporaryReferences){
     const saleReference='  '+ref+'  ';
     assert.equal(await expectError(await s.grant(saleReference),400,'TEMPORARY_REFERENCE_NOT_ALLOWED'),message);
     await assert.rejects(flow.grant({...purchase,saleReference}),{message});
@@ -129,7 +132,7 @@ for(const race of [false,true]){
 }
 
 test('0016 preserves every old table, reserves earliest (time, id), and replays temporary history',async t=>{
-  const s=await fixture(t,true);
+  const s=await fixture(t,'0016');
   const insert=s.sqlite.prepare(`INSERT INTO ticket_grants(id,request_key,salesman_id,token_version,user_id,
     member_code,masked_phone,sale_reference,purchase_quantity,created_at,singapore_day)
     VALUES(?,?,'SELLER_A',1,?,?,'*******0001',?,3,?,?)`);
@@ -179,23 +182,106 @@ test('SQLite keys match TypeScript and both directions of the invoice lookup are
   const plan=(query:string)=>s.sqlite.prepare('EXPLAIN QUERY PLAN '+query).all().map(r=>r.detail).join('\n');
   const lookup = (view:string) => plan(`SELECT user_id,salesman_id,purchase_quantity FROM ${view} WHERE reference_key='INV001'`);
   assert.match(lookup('active_ticket_grant_invoices'),/SEARCH g USING (?:COVERING )?INDEX ticket_grants_invoice_key/);
-  assert.match(lookup('club_redemption_invoices'),/SEARCH club_redemptions USING (?:COVERING )?INDEX club_redemptions_invoice_key/);
+  assert.match(lookup('club_redemption_invoices'),/SEARCH club_redemptions USING (?:COVERING )?INDEX club_redemptions_invoice_key_unique/);
 });
 
-test('redemption and grant compare normalized keys, while two distinct redemption spellings remain valid',async t=>{
+test('one redemption and one matching grant share a normalized invoice, but a second coupon cannot',async t=>{
   const s=await fixture(t);
   const confirm=await s.lock();
-  await ok(await confirm(' INV/001 '));
+  const first=await ok(await confirm(' inv/001 '));
+  assert.equal(first.receipt.sale_reference,'INV/001');
+  assert.equal(first.replayed,false);
+  assert.deepEqual(await ok(await confirm(' inv/001 ')),{...first,replayed:true});
+  await expectError(await confirm('INV001'),409,'INVOICE_CONFLICT');
   const before=s.snapshot();
   await expectError(await s.grant('INV_001','request-001',{purchaseQuantity:4}),409,'INVOICE_CONFLICT');
   await expectError(await s.grant('INV001','request-001',{memberCode:'MEMBER_B'}),409,'INVOICE_CONFLICT');
   assert.deepEqual(s.snapshot(),before);
   await ok(await s.grant(' inv 001 '));
   const second=await s.lock('COUPON_B');
+  const locked=s.voucherSnapshot();
   await expectError(await second('INV.001',4),409,'INVOICE_CONFLICT');
-  await expectError(await second('INV/001'),409,'INVOICE_CONFLICT');
-  await ok(await second('INV.001'));
-  assert.equal(s.count('club_redemptions'),2);
+  for(const ref of [...variants,' i/N-V.0_0 1 '])await expectError(await second(ref),409,'INVOICE_CONFLICT');
+  assert.deepEqual(s.voucherSnapshot(),locked);
+  await ok(await s.grant('INV-002','request-002'));
+  await ok(await second('INV002'));
+});
+
+for(const before of ['0018',undefined]){
+  test('concurrent redemption spellings spend exactly one coupon '+(before?'before 0018':'after 0018'),async t=>{
+    const s=await fixture(t,before);
+    const first=await s.lock();
+    const second=await s.lock('COUPON_B');
+    const responses=await Promise.all([first('INV-001'),second('inv001')]);
+    assert.equal(responses.filter(r=>r.ok).length,1);
+    await expectError(responses.find(r=>!r.ok)!,409,'INVOICE_CONFLICT');
+    assert.equal(s.count('club_redemptions'),1);
+    const pending=s.sqlite.prepare(`SELECT l.coupon_id FROM live_club_locks l
+      JOIN coupons c ON c.id=l.coupon_id WHERE c.status='ISSUED'`).all();
+    assert.deepEqual(pending.map(r=>r.coupon_id),[responses[0]!.ok?'COUPON_B':'COUPON_A']);
+  });
+}
+
+test('redemption rejects temporary references without spending the coupon or releasing the lock',async t=>{
+  const s=await fixture(t);
+  const confirm=await s.lock();
+  const locked=s.voucherSnapshot();
+  for(const ref of temporaryReferences)await expectError(await confirm(' '+ref+' '),400,'INVALID_REDEMPTION');
+  assert.deepEqual(s.voucherSnapshot(),locked);
+  await ok(await confirm('TMPL-001'));
+});
+
+async function redemptionUpgrade(t:TestContext){
+  const s=await fixture(t,'0018');
+  // Simulate a pre-upgrade writer, bypassing confirmVoucher's own checks.
+  const insert=s.sqlite.prepare(`INSERT INTO club_redemptions
+    (id,coupon_id,salesman_id,user_id,member_code,sale_reference,purchase_quantity,amount_cents,discount_cents,stacked)
+    SELECT id,coupon_id,salesman_id,user_id,'MEMBER_A',?,3,5100,200,0 FROM live_club_locks WHERE coupon_id=?`);
+  const migrate=()=>s.sqlite.exec(readFileSync(new URL('../migrations/0018_redemption_invoice_key.sql',import.meta.url),'utf8'));
+  const duplicates=()=>s.sqlite.prepare(`SELECT COUNT(*) AS duplicate_groups FROM (
+    SELECT 1 FROM club_redemption_invoices GROUP BY reference_key HAVING COUNT(*)>1
+  )`).get()!.duplicate_groups;
+  return {...s,insert,migrate,duplicates};
+}
+
+test('0017 to 0018 preserves historical TMP receipts and enforces the key for direct writes',async t=>{
+  const s=await redemptionUpgrade(t);
+  const retry=await s.lock();
+  s.insert.run('TMP-001','COUPON_A');
+  const original=s.sqlite.prepare('SELECT id FROM club_redemptions').get()!;
+  const confirm=await s.lock('COUPON_B');
+  await ok(await confirm('INV-001'));
+  await s.lock('COUPON_C');
+  const before=s.voucherSnapshot();
+  assert.equal(s.duplicates(),0);
+  s.migrate();
+  const indexes=s.sqlite.prepare("PRAGMA index_list('club_redemptions')").all();
+  assert.equal(indexes.some(i=>i.name==='club_redemptions_invoice_key'),false);
+  assert.equal(indexes.find(i=>i.name==='club_redemptions_invoice_key_unique')?.unique,1);
+  assert.deepEqual(s.voucherSnapshot(),before);
+  const result=await ok(await retry(' tmp-001 '));
+  assert.equal(result.replayed,true);
+  assert.equal(result.receipt.id,original.id);
+  assert.equal(result.receipt.sale_reference,'TMP-001');
+  await expectError(await retry('TMP-001',4),409,'INVOICE_CONFLICT');
+  assert.throws(()=>s.insert.run(' i/N-V.0_0 1 ','COUPON_C'),/UNIQUE constraint failed/);
+  assert.deepEqual(s.voucherSnapshot(),before);
+  assert.deepEqual(s.sqlite.prepare('PRAGMA foreign_key_check').all(),[]);
+});
+
+test('0018 fails on duplicate historical spellings without changing data or dropping the old index',async t=>{
+  const s=await redemptionUpgrade(t);
+  await s.lock();
+  s.insert.run('INV-001','COUPON_A');
+  await s.lock('COUPON_B');
+  s.insert.run('INV001','COUPON_B');
+  const before=s.voucherSnapshot();
+  const indexes=()=>s.sqlite.prepare("PRAGMA index_list('club_redemptions')").all();
+  const existing=indexes();
+  assert.equal(s.duplicates(),1);
+  assert.throws(s.migrate,/UNIQUE constraint failed/);
+  assert.deepEqual(s.voucherSnapshot(),before);
+  assert.deepEqual(indexes(),existing);
 });
 
 test('reversal removes an incorrect member from both voucher checks without freeing the invoice',async t=>{

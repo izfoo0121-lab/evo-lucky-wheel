@@ -19,6 +19,7 @@ export interface Env {
   TURNSTILE_MODE?: string;
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
+  TG_WEEKLY_OWNER_IDS?: string;
   TG_API_MODE?: string;
   TG_BOT_TOKEN?: string;
   TG_BOT_USERNAME?: string;

@@ -1,7 +1,7 @@
 import type { Env } from '../types.ts';
 import { AppError } from '../db/helpers.ts';
 
-const commands = ['start', 'menu', 'wheel', 'vouchers', 'member', 'help', 'channel', 'notify', 'stop', 'id'] as const;
+const commands = ['start', 'menu', 'wheel', 'vouchers', 'member', 'help', 'channel', 'notify', 'stop', 'id', 'mingguan', 'hentimingguan', 'weekly'] as const;
 type Command = typeof commands[number];
 type Alerts = 'enabled' | 'disabled' | 'unlinked';
 type View = 'wheel' | 'vouchers' | 'member';
@@ -48,7 +48,7 @@ export function clubUrl(env: Env, arg: string): URL {
 
 const alertHelp = 'Peringatan adalah pilihan. Taip /notify untuk menerima makluman putaran baharu, baucar baharu dan baucar yang hampir tamat tempoh. Tiada mesej promosi. Taip /stop untuk berhenti pada bila-bila masa.';
 
-export function telegramMenu(env: Env, base: URL | null, command: Exclude<Command,'id'>, alerts?: Alerts) {
+export function telegramMenu(env: Env, base: URL | null, command: Exclude<Command,'id'|'weekly'|'mingguan'|'hentimingguan'>, alerts?: Alerts, weekly=false) {
   const channel = channelUrl(env.TG_CHANNEL_URL);
   const app = (text: string, view?: View): Button => {
     if (!base) throw new AppError(503, 'TG_CONFIG_MISSING', 'Invalid Mini App URL');
@@ -78,6 +78,9 @@ export function telegramMenu(env: Env, base: URL | null, command: Exclude<Comman
     lines.push('Anda tidak perlu memautkan Telegram atau mengikuti saluran untuk menyertai cabutan.');
   }
   if (['start','menu','help','notify'].includes(command)) lines.push(alertHelp);
+  if (weekly && ['start','menu','help','notify'].includes(command)) {
+    lines.push('Pilihan tambahan selepas /notify: taip /mingguan untuk melanggan harga bahan api dan kadar tukaran setiap minggu. /hentimingguan untuk berhenti daripada info ini sahaja. /stop menghentikan semua makluman.');
+  }
   lines.push('/menu · Menu utama   /help · Bantuan');
 
   if (command === 'wheel' || command === 'vouchers' || command === 'member') {

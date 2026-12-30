@@ -1,3 +1,4 @@
+import { weeklyTick } from './services/weekly-dispatch.ts';
 import { dispatchTelegramAlerts } from './services/telegram-alerts.ts';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -101,6 +102,9 @@ app.route('/webhook/telegram', telegramWebhookRoutes);
 export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    if (event.cron === '0 * * * *' || event.cron === '*/5 * * * *') {
+      ctx.waitUntil(weeklyTick(env,event.cron === '0 * * * *'));
+    }
     // A dedicated reminder schedule must never run settlement or other business jobs.
     if (event.cron === '*/5 * * * *') {
       ctx.waitUntil(dispatchTelegramAlerts(env,true));

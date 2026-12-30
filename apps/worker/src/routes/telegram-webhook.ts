@@ -1,3 +1,6 @@
+import { handleWeeklyCallback, type WeeklyCallback } from '../services/weekly-callback.ts';
+import { configured, owners, ownerView, weeklyPreference } from '../services/weekly-issue.ts';
+import { calendar } from '../services/weekly-data.ts';
 import { Hono } from 'hono';
 import { AppError } from '../db/helpers.ts';
 import { timingSafeEqualStr } from '../lib/crypto.ts';
@@ -9,6 +12,7 @@ import { deferTelegramChat, rejectTelegramAlerts, setTelegramAlerts, type Telegr
 import type { AppContextEnv } from '../middleware/auth.ts';
 
 interface TelegramUpdate {
+  callback_query?: WeeklyCallback;
   update_id: number;
   my_chat_member?: {
     date: number;
@@ -45,8 +49,12 @@ telegramWebhookRoutes.post('/', async (c) => {
   if (!provided || !timingSafeEqualStr(provided, expectedSecret)) {
     throw new AppError(401, 'INVALID_TG_WEBHOOK_SECRET', 'Invalid Telegram webhook secret');
   }
-  const { update_id, message, my_chat_member: change } = await c.req.json<TelegramUpdate>();
+  const { update_id, message, callback_query, my_chat_member: change } = await c.req.json<TelegramUpdate>();
   if (!Number.isSafeInteger(update_id) || update_id < 0) return c.json({ ok: true });
+  if (callback_query) {
+    await handleWeeklyCallback(c.env,callback_query,p=>c.executionCtx.waitUntil(p));
+    return c.json({ok:true});
+  }
   if (change) {
     // A private block is an opt-out even when no delivery is in progress.
     // Unblocking is not consent. Command ordering makes duplicate updates inert.
@@ -70,7 +78,12 @@ telegramWebhookRoutes.post('/', async (c) => {
     : typeof message.text === 'string' && parseCommand(message.text, env.TG_BOT_USERNAME);
   if (!parsed) return c.json({ ok: true });
   const { command, arg } = parsed;
-  if ((command === 'notify' || command === 'stop') && (
+  const weekly = configured(env);
+  const info = command === 'weekly' || command === 'mingguan' || command === 'hentimingguan';
+  if (info && (!weekly || (command === 'weekly' && !owners(env).includes(String(message.chat.id))))) {
+    return c.json({ ok: true });
+  }
+  if ((info || command === 'notify' || command === 'stop') && (
     !message.date || message.forward_origin != null || message.forward_date != null ||
     message.is_automatic_forward || message.via_bot != null
   )) return c.json({ ok: true });
@@ -84,7 +97,8 @@ telegramWebhookRoutes.post('/', async (c) => {
     throw new AppError(503, 'TG_CONFIG_MISSING', 'Bot not configured');
   }
   // Unsubscribing must still work if the Mini App URL is missing or being changed.
-  const url = command === 'id' || command === 'invoice' || command === 'stop' || command === 'channel' ? null : clubUrl(env, arg);
+  const url = info || command === 'id' || command === 'invoice' || command === 'stop' || command === 'channel'
+    ? null : clubUrl(env, arg);
 
   const db = env.DB;
   const chatId = String(message.chat.id);
@@ -115,21 +129,32 @@ telegramWebhookRoutes.post('/', async (c) => {
     const alerts = command === 'notify' || command === 'stop'
       ? await setTelegramAlerts(db, chatId, command === 'notify', update_id, message.date)
       : undefined;
-    const { text, markup } = command === 'id'
-      ? {text:`Telegram ID: ${chatId}`, markup:undefined}
-      : command === 'invoice'
-      ? await prepareInvoiceReply(db, update_id, chatId, parsed)
-      : telegramMenu(env, url, command, alerts);
-    if (command === 'menu' && url && markup) {
-      // Only extend this verified private reply. On lookup failure send the
-      // unchanged customer menu, even if the sender may also be an owner.
-      try {
-        const seller = await activeTelegramSalesman(env, chatId);
-        const owner = isTelegramOwner(env, chatId);
-        if (owner) markup.inline_keyboard.push([{text:'老板后台',web_app:{url:new URL('/admin',url).href}}]);
-        if (seller) markup.inline_keyboard.push([{text:'销售员工作台',web_app:{url:new URL('/salesman',url).href}}]);
-      } catch { /* No staff buttons. */ }
+    if (weekly && command === 'stop') {
+      await weeklyPreference(db, chatId, command, message.date!, update_id);
     }
+    let reply;
+    if (command === 'invoice') {
+      reply = await prepareInvoiceReply(db, update_id, chatId, parsed);
+    } else if (command === 'id') {
+      reply = { text: `Telegram ID: ${chatId}`, markup: undefined };
+    } else if (command === 'weekly') {
+      reply = await ownerView(db, calendar(Date.now() / 1000).week);
+    } else if (command === 'mingguan' || command === 'hentimingguan') {
+      reply = (await weeklyPreference(db, chatId, command, message.date!, update_id))!;
+    } else {
+      reply = telegramMenu(env, url, command, alerts, weekly);
+      if (command === 'menu' && url && reply.markup) {
+        // Only extend this verified private reply. On lookup failure send the
+        // unchanged customer menu, even if the sender may also be an owner.
+        try {
+          const seller = await activeTelegramSalesman(env, chatId);
+          const owner = isTelegramOwner(env, chatId);
+          if (owner) reply.markup.inline_keyboard.push([{text:'老板后台',web_app:{url:new URL('/admin',url).href}}]);
+          if (seller) reply.markup.inline_keyboard.push([{text:'销售员工作台',web_app:{url:new URL('/salesman',url).href}}]);
+        } catch { /* No staff buttons. */ }
+      }
+    }
+    const { text, markup } = reply;
     const attempt = await db.prepare(`UPDATE telegram_updates SET sent=-1
       WHERE update_id=? AND received_at=? AND sent=0
       RETURNING (SELECT p.command_date FROM telegram_alert_settings p WHERE p.chat_id=?) AS consent_date,
