@@ -1,0 +1,29 @@
+.salesman-shell{max-width:920px}.salesman-shell fieldset{border:0;padding:0;margin:0;min-width:0}.salesman-shell fieldset>label{display:block;margin:14px 0 8px}.salesman-shell .confirm-label{display:flex;gap:10px;align-items:flex-start;line-height:1.6}.salesman-shell input[type=checkbox]{margin-top:6px}.salesman-shell #saleReference{flex:1;min-width:180px}.salesman-shell #receipt{white-space:pre-wrap;overflow-wrap:anywhere;color:#38544a}.salesman-shell #quota{white-space:pre-wrap}.salesman-shell #customer{overflow-wrap:anywhere}.salesman-shell td{overflow-wrap:anywhere;min-width:110px}
+
+/* Keep results next to their action. Text also identifies each outcome without color. */
+.salesman-shell .action-feedback {
+  position:relative;z-index:2;
+  padding:11px 14px;border-radius:12px;overflow-wrap:anywhere;
+  white-space:pre-line;font-size:15px;font-weight:600;line-height:1.5;
+  color:#55464a;background:#f7f4f3;display:flex;align-items:center;
+}
+.salesman-shell .action-feedback:empty {padding:0}
+.salesman-shell #grantStatus {min-height:90px}
+.salesman-shell #useStatus:not(:empty) {margin:8px 0 4px;font-size:15px}
+.salesman-shell .action-feedback[style*="--notice-offset"] {
+  transform:translateY(var(--notice-offset,0));box-shadow:0 5px 18px #32111924;
+}
+.salesman-shell #useStatus.action-feedback.busy,.salesman-shell .action-feedback.busy {background:#edf3fe;color:#234b81}
+.salesman-shell #useStatus.action-feedback.success,.salesman-shell .action-feedback.success {background:#e5f7ee;color:#085a3b;border-left:5px solid #138156}
+.salesman-shell #useStatus.action-feedback.error,.salesman-shell .action-feedback.error {background:#fff0ee;color:#95122a;border-left:5px solid #bd1832}
+.salesman-shell #useStatus.action-feedback.unknown,.salesman-shell .action-feedback.unknown {background:#fff3d7;color:#774002;border-left:5px solid #c87509}
+.salesman-shell #grantBtn {min-height:50px}
+.salesman-shell #receipt:not(:empty) {margin:12px 0;background:#f5f8f6}
+
+/* Keep one live node mounted. Put scanner help before the preview and a new
+   lock beside its terms. Confirmations belong above the active controls. */
+.salesman-shell #redeemPanel {display:flex;flex-direction:column}
+.salesman-shell #lockForm,.salesman-shell #useForm {order:1}
+.salesman-shell #useStatus {order:2}
+.salesman-shell #useStatus.locked,.salesman-shell #useStatus.scan-note {order:0}
+.salesman-shell #redeemPanel>button {order:3}

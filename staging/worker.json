@@ -1,0 +1,31 @@
+{
+  "name": "evo-club-api-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2024-11-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "APP_ENV": "staging",
+    "SMS_PROVIDER": "staging_owner",
+    "ALLOW_MOCK_OTP": "false",
+    "TURNSTILE_MODE": "real",
+    "TURNSTILE_SITE_KEY": "",
+    "TG_API_MODE": "real",
+    "WEBAPP_PUBLIC_URL": "https://evo-club-staging.pages.dev",
+    "CORS_ORIGIN": "https://evo-club-staging.pages.dev"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "evo_club_staging",
+      "database_id": "REPLACE_WITH_STAGING_D1_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "triggers": {
+    "crons": []
+  }
+}

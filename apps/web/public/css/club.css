@@ -1,0 +1,36 @@
+/* Shared by the Club app and both staff workspaces. */
+:root {
+  color-scheme: light;
+  --bg:#f7f6f5; --surface:#fff; --surface-2:#f1eeee; --border:#e2dcda;
+  --text:#2b2022; --muted:#695e60; --accent:#981321; --accent-2:#86121f;
+  --emerald:#08764f; --sky:#096c88; --rose:#b22720; --radius:18px;
+}
+body {
+  font: 16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif;
+  background:var(--bg); min-height:100svh; font-variant-numeric:tabular-nums;
+  -webkit-font-smoothing:antialiased;
+}
+a {color:var(--accent)}
+.card {background:white;backdrop-filter:none;border-color:var(--border);padding:22px}
+.btn,.input,select.input {font-family:inherit;min-height:46px;line-height:1.35}
+.btn {border-radius:99px;padding:11px 19px;font-weight:650;touch-action:manipulation;transition:background-color .16s,transform .12s}
+.btn-primary,.btn-emerald {background:#910e1d;color:white}
+.btn-ghost {background:white;border:1px solid #dbd3d1;color:var(--text)}
+.btn:disabled {opacity:1;color:#6b6162;background:#eeeaea;border-color:#e8e3e3;cursor:not-allowed}
+.input,select.input {border:1px solid #d3caca;background:#fff;font-size:16px;border-radius:10px;color:var(--text);padding:11px 12px}
+.input:focus {border-color:#ae1221;box-shadow:0 0 0 3px #fbe3e6}
+.input::placeholder {color:#786d6d}
+input[type=checkbox] {width:18px;height:18px;vertical-align:middle;accent-color:var(--accent)}
+:focus-visible {outline:3px solid #ce5863;outline-offset:3px}
+[hidden],.hidden {display:none!important}
+.muted {color:var(--muted);font-size:14px;line-height:1.55}
+.club-logo {
+  display:block;object-fit:cover;mix-blend-mode:lighten;
+  mask-image:linear-gradient(90deg,transparent,#000 5% 96%,transparent),linear-gradient(transparent,#000 15% 85%,transparent);
+  mask-composite:intersect;
+}
+@media(hover:hover){
+ .btn-primary:not(:disabled):hover,.btn-emerald:not(:disabled):hover {background:#700814}
+ .btn-ghost:not(:disabled):hover {background:#f6eeed}
+}
+@media(prefers-reduced-motion:reduce){.btn{transition:none;transform:none!important}}

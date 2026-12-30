@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>每日转盘</title>
+  <link rel="stylesheet" href="/css/daily-wheel.css">
+  <script type="module" src="/js/daily-wheel.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>每日转盘</h1>
+      <strong id="mock" hidden>模拟模式</strong>
+    </header>
+    <dl>
+      <div><dt>每日上限</dt><dd id="limit">—</dd></div>
+      <div><dt>今日剩余</dt><dd id="remaining">待确认</dd></div>
+    </dl>
+    <figure>
+      <div class="rim">
+        <div id="wheel"></div>
+        <span class="hub" aria-hidden="true">✦</span>
+        <span class="pointer" id="pointer" aria-hidden="true"></span>
+      </div>
+      <figcaption>扇区等分展示，大小不代表抽中概率</figcaption>
+    </figure>
+    <button id="spin" disabled>开始抽奖</button>
+    <div class="feedback">
+      <p id="status" role="status">正在加载转盘…</p>
+      <p id="result" hidden></p>
+    </div>
+    <button id="reload" disabled>重新加载</button>
+  </main>
+  <dialog id="win" aria-labelledby="win-title" aria-describedby="win-prize win-count">
+    <canvas id="confetti" aria-hidden="true"></canvas>
+    <div class="card">
+      <h2 id="win-title"></h2>
+      <p id="win-prize"></p>
+      <p id="win-count"></p>
+      <button id="dismiss" autofocus>知道了</button>
+    </div>
+  </dialog>
+</body>
+</html>
