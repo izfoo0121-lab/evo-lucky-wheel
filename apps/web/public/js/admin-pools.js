@@ -1,10 +1,10 @@
 // Pool edits stay in memory and are scoped to the current owner session.
-export function setupPoolEditor(api, onAuthorizationError) {
+export function setupPoolEditor(api, onAuthorizationError, ask = message => confirm(message), stockInput) {
   const $ = id => document.getElementById(id);
   const panel = $('poolPanel'), form = $('poolForm'), items = $('poolItems');
   const choice = $('poolChoice'), status = $('poolStatus');
-  const resetDrafts = setupPrizeDrafts($, api, onAuthorizationError);
-  const resetGuestGate = setupGuestGate($, api, onAuthorizationError);
+  const resetDrafts = setupPrizeDrafts($, api, onAuthorizationError, ask);
+  const resetGuestGate = setupGuestGate($, api, onAuthorizationError, ask);
   const money = cents => (cents / 100).toFixed(2);
   const cents = input => Math.round(input.valueAsNumber * 100);
   let sequence = 0, current, dirty = false;
@@ -29,11 +29,11 @@ export function setupPoolEditor(api, onAuthorizationError) {
       info.textContent = '无法确认设置或版本已变化，请点击“读取最新配置”。';
     }
   }
-  $('saveVoucherSettings').onclick = () => {
+  $('saveVoucherSettings').onclick = async () => {
     const ttl = $('voucherTtl'), enabled = $('voucherEnabled').checked;
     if (!settings || !ttl.reportValidity()) return;
     if (ttl.valueAsNumber === settings.ttl && enabled === !!settings.enabled) return;
-    if (confirm('保存出码设置？当前所有动态码将立即失效，优惠券不受影响。'))
+    if (await ask('保存出码设置？当前所有动态码将立即失效，优惠券不受影响。'))
       void loadSettings({revision:settings.revision,enabled,ttl:ttl.valueAsNumber});
   };
   function versions(id, history, format) {
@@ -72,24 +72,24 @@ export function setupPoolEditor(api, onAuthorizationError) {
       $('controlStatus').textContent = '全局状态未确认，请读取最新配置。';
     } finally { if (generation === request) field.disabled = !policy; }
   }
-  $('pauseClub').onclick = () => {
-    if (confirm($('pauseClub').textContent+'？仅切换暂停状态，未保存的全局选项将被丢弃。'))
+  $('pauseClub').onclick = async () => {
+    if (await ask($('pauseClub').textContent+'？仅切换暂停状态，未保存的全局选项将被丢弃。'))
       void control({revision:policy.revision,paused:!policy.paused,
         legacy_enabled:!!policy.legacy_enabled,purchase_first:!!policy.purchase_first});
   };
-  $('saveControl').onclick = () => {
-    if (confirm('保存全局规则？保持当前暂停状态。'))
+  $('saveControl').onclick = async () => {
+    if (await ask('保存全局规则？保持当前暂停状态。'))
       void control({revision:policy.revision,paused:!!policy.paused,
         legacy_enabled:$('legacy_enabled').checked,purchase_first:$('purchase_first').checked});
   };
-  $('restoreControl').onclick = () => {
+  $('restoreControl').onclick = async () => {
     const from = Number($('controlHistory').value);
-    if (from && confirm('恢复全局规则 v'+from+'（包括暂停状态）？'))
+    if (from && await ask('恢复全局规则 v'+from+'（包括暂停状态）？'))
       void control({revision:policy.revision,from});
   };
-  $('restorePool').onclick = () => {
+  $('restorePool').onclick = async () => {
     const from = Number($('poolHistory').value);
-    if (from && confirm('恢复奖池 v'+from+' 的活动日期、开关、奖项与预算？未保存编辑将丢弃，库存不回滚。'))
+    if (from && await ask('恢复奖池 v'+from+' 的活动日期、开关、奖项与预算？未保存编辑将丢弃，库存不回滚。'))
       void load({revision:current.revision,from},'/restore');
   };
   function supportsLabels(data) {
@@ -129,16 +129,24 @@ export function setupPoolEditor(api, onAuthorizationError) {
       stock.readOnly = true;
       const adjust = document.createElement('button');
       adjust.type = 'button'; adjust.className = 'btn btn-ghost'; adjust.textContent = '调整库存';
-      adjust.onclick = () => {
-        if (dirty) { alert('请先发布奖池编辑或重新读取配置。'); return; }
-        const value = prompt('RM '+money(p.cents)+' 的累计库存上限（含已发和预留），留空不限',p.stock ?? '');
-        if (value === null) return;
-        const limit = value === '' ? null : Number(value);
-        if (limit !== null && (!/^\d+$/.test(value) || limit > 1000000 || limit < p.used+p.held)) {
-          alert('请输入不低于已发及预留数量的整数，最多 1000000。'); return;
+      adjust.onclick = async () => {
+        if (dirty) {
+          const note = '请先发布奖池编辑或重新读取配置。';
+          if (stockInput) { status.textContent = note; status.scrollIntoView({block:'center'}); }
+          else alert(note);
+          return;
         }
-        if (limit !== p.stock && confirm('将累计库存上限设为 '+(limit ?? '不限')+'？'))
-          void load({revision:current.revision,stockKey:p.stockKey,stock:limit},'/stock');
+        const before = current;
+        const title = 'RM '+money(p.cents)+' 的累计库存上限（含已发和预留），留空不限';
+        const validate = value => value !== '' && (!/^\d+$/.test(value) || Number(value) > 1000000 || Number(value) < p.used+p.held)
+          ? '请输入不低于已发及预留数量的整数，最多 1000000。' : '';
+        const value = stockInput ? await stockInput(title, p.stock ?? '', validate) : prompt(title, p.stock ?? '');
+        if (value === null || !before || current !== before) return;
+        const error = validate(value);
+        if (error) { if (!stockInput) alert(error); return; }
+        const limit = value === '' ? null : Number(value);
+        if (limit !== p.stock && await ask('将累计库存上限设为 '+(limit ?? '不限')+'？') && current === before)
+          void load({revision:before.revision,stockKey:p.stockKey,stock:limit},'/stock');
       };
       row.append(adjust);
     }
@@ -216,8 +224,8 @@ export function setupPoolEditor(api, onAuthorizationError) {
         '连接失败，请读取最新配置确认结果。';
     } finally { if (seq === sequence) lock(false); }
   }
-  function reload() {
-    if (dirty && !confirm('放弃未发布的改动？')) { choice.value = current.pool; return; }
+  async function reload() {
+    if (dirty && !await ask('放弃未发布的改动？')) { if (current) choice.value = current.pool; return; }
     current = null; dirty = false; void load(); if (!policy) void control(); if (!settings) void loadSettings();
   }
   panel.ontoggle = () => { if (panel.open && !current && !choice.disabled) reload(); };
@@ -228,7 +236,7 @@ export function setupPoolEditor(api, onAuthorizationError) {
     addRow({ delay:Number(current.pool === 'PURCHASE'), cents:100, weight:1, days:current.pool === 'WELCOME' ? 14 : 30, active:true, stock:null });
     changed();
   };
-  form.onsubmit = event => {
+  form.onsubmit = async event => {
     event.preventDefault();
     if (!current || choice.disabled) return;
     const prizes = values(), daily = cents($('poolDaily')), monthly = cents($('poolMonthly'));
@@ -249,7 +257,7 @@ export function setupPoolEditor(api, onAuthorizationError) {
       status.scrollIntoView({block:'center'}); return;
     }
     if (!dirty) { status.textContent = '配置未修改。'; return; }
-    if (confirm('发布' + choice.selectedOptions[0].text + '？已有奖项库存和预算用量均不重置。')) {
+    if (await ask('发布' + choice.selectedOptions[0].text + '？已有奖项库存和预算用量均不重置。')) {
       void load({ revision:current.revision, enabled:$('poolEnabled').checked, daily, monthly, prizes, maxCents, start, end });
     }
   };
@@ -266,7 +274,7 @@ export function setupPoolEditor(api, onAuthorizationError) {
 }
 
 // Maintenance changes are separate from global settings and their history.
-function setupGuestGate($, api, onAuthorizationError) {
+function setupGuestGate($, api, onAuthorizationError, ask) {
   const field = $('guestGate');
   if (!field) return () => {};
   const read = $('readGuestGate'), toggle = $('toggleGuestGate'), info = $('guestGateStatus');
@@ -308,10 +316,12 @@ function setupGuestGate($, api, onAuthorizationError) {
     }
   }
   read.onclick = () => request();
-  toggle.onclick = () => {
+  toggle.onclick = async () => {
     if (!current || toggle.disabled) return;
     const prompt = current.paused ? '已确认版本兼容，恢复新游客试玩？' : '仅暂停新游客试玩？已有奖品仍可按原条件领取。';
-    if (confirm(prompt)) return request({revision:current.revision, paused:!current.paused});
+    const confirmed = ask(prompt);
+    if ((typeof confirmed === 'boolean' ? confirmed : await confirmed) && current && !toggle.disabled)
+      return request({revision:current.revision, paused:!current.paused});
   };
   reset();
   return reset;
@@ -319,7 +329,7 @@ function setupGuestGate($, api, onAuthorizationError) {
 
 // Separate, non-drawable proposals. Use text controls for optional numbers so a
 // malformed number can never be silently converted to an empty (undecided) value.
-function setupPrizeDrafts($, api, onAuthorizationError) {
+function setupPrizeDrafts($, api, onAuthorizationError, ask) {
   const panel = $('draftPanel');
   if (!panel) return () => {}; // Unversioned development page with older markup.
   const form = $('draftForm'), editor = $('draftEditor'), items = $('draftItems');
@@ -383,8 +393,8 @@ function setupPrizeDrafts($, api, onAuthorizationError) {
     field('delivery','拟定领取方式',120);
     const remove=document.createElement('button');
     remove.type='button'; remove.className='btn btn-ghost'; remove.textContent='移除草稿';
-    remove.onclick=()=>{
-      if (confirm('从本次编辑中移除这份草稿？保存全部草稿后生效。')) {
+    remove.onclick=async()=>{
+      if (await ask('从本次编辑中移除这份草稿？保存全部草稿后生效。')) {
         row.remove(); update(true);
       }
     };
@@ -432,7 +442,7 @@ function setupPrizeDrafts($, api, onAuthorizationError) {
   }
 
   panel.ontoggle=()=>{ if (panel.open && revision===null) void request(); };
-  reload.onclick=()=>{ if (!dirty || confirm('放弃未保存的修改并读取最新草稿？')) void request(); };
+  reload.onclick=async()=>{ if (!dirty || await ask('放弃未保存的修改并读取最新草稿？')) void request(); };
   for (const [kind,button] of Object.entries(buttons)) {
     button.onclick=()=>{
       if (revision===null || editor.disabled || items.children.length>=50) return;
@@ -440,7 +450,7 @@ function setupPrizeDrafts($, api, onAuthorizationError) {
     };
   }
   form.oninput=()=>update(true);
-  form.onsubmit=event=>{
+  form.onsubmit=async event=>{
     event.preventDefault();
     if (!dirty || revision===null || editor.disabled) return;
     const drafts=[...items.children].map(row=>row.values());
@@ -448,7 +458,8 @@ function setupPrizeDrafts($, api, onAuthorizationError) {
       status.textContent='请填写名称，核对金额和百分比（最多两位小数，百分比不超过 100），数量 1–1000000，有效天数 1–365。';
       return;
     }
-    if (confirm('保存全部 '+drafts.length+' 份草稿？这不会发布奖池。')) void request({revision,drafts});
+    const confirmed = ask('保存全部 '+drafts.length+' 份草稿？这不会发布奖池。');
+    if (typeof confirmed === 'boolean' ? confirmed : await confirmed) void request({revision,drafts});
   };
   return ()=>{
     ++sequence; revision=null; dirty=false;

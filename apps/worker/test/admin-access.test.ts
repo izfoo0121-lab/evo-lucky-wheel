@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 const source = (await readFile(new URL('../../web/public/js/admin.js', import.meta.url), 'utf8')).replace(/^import[^\n]*\n/gm, '');
 const editor = (await readFile(new URL('../../web/public/js/admin-pools.js', import.meta.url), 'utf8')).replace('export function', 'function');
 const receipts = (await readFile(new URL('../../web/public/js/redemptions.js', import.meta.url), 'utf8')).replaceAll('export function', 'function');
-const modules = 'const receiptHistory=(()=>{'+receipts+';return receiptHistory;})();\n'+editor;
+const modules = 'const createStaffPage=()=>({start(){},end(){}});const receiptHistory=(()=>{'+receipts+';return receiptHistory;})();\n'+editor;
 function form(apiRequest?: Function) {
   const controls = new Map<string, any>();
   const buttons: any[] = [];
@@ -195,6 +195,7 @@ test('switching access forms keeps first-time password required and configured p
 
 test('admin errors stay in Chinese even when the server returns English', () => {
   const message = runInNewContext(modules + '\n' + source + '\nadminErrorText;', {
+    apiRequest: () => assert.fail('Unexpected request'),
     document: { getElementById: () => ({ addEventListener() {} }) }, window: { addEventListener() {} },
   });
   assert.match(message({ code: 'ADMIN_FORBIDDEN' }), /管理密钥/);

@@ -177,3 +177,18 @@
 @media(min-width:900px){
  .salesman-shell>.admin-header {padding-inline:calc(50vw - min(434px,50vw - 26px))}
 }
+#entryNotice,.staff-confirm {width:min(90vw,400px);padding:24px;border:1px solid var(--border);border-radius:16px;background:white;color:#372326;overflow-wrap:anywhere}
+#entryNotice {margin:18vh auto;text-align:center}
+#entryNotice p,.staff-confirm p {margin:0 0 20px;line-height:1.65;white-space:pre-line}
+#entryNotice .btn {text-decoration:none}
+#entryNotice p {text-wrap:balance}
+.staff-confirm .input {width:100%;font-size:16px;min-height:44px}
+.staff-confirm [role=alert] {color:#8d131f;font-size:14px}
+.staff-confirm [role=alert]:not(:empty) {margin-top:10px}
+.staff-confirm::backdrop {background:#25121580}
+.staff-confirm .btn {width:calc(50% - 5px);min-height:44px}
+.staff-confirm .btn+.btn {margin-left:10px}
+#salesRows .tg-binding {min-width:165px}
+#salesRows .tg-binding input {display:block;max-width:210px;margin:6px 0}
+#salesRows .tg-binding .btn {min-height:42px}
+#salesRows .access-warning {color:#8d131f;display:block;margin-top:4px}

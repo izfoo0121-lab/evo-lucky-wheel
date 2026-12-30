@@ -29,13 +29,22 @@ export async function prepareInvoiceReply(db: D1Database, updateId: number, chat
       ON CONFLICT(update_id) DO NOTHING`)
       .bind(randomId('check'),updateId,chatId,doc.messageId,doc.fileId,doc.fileSize,chatId).run();
     // An earlier attempt may have queued this update before a cooldown or a change of binding.
-    if (queued.meta.changes || await db.prepare('SELECT 1 FROM invoice_checks WHERE update_id=?').bind(updateId).first()) {
+    const prior = !queued.meta.changes && await db.prepare(`SELECT salesman_id IN (SELECT id ${active}) AS still_bound
+      FROM invoice_checks WHERE update_id=?`).bind(chatId,updateId).first<{still_bound:number}>();
+    if (prior && !prior.still_bound) return {
+      text:'Fail telah diterima. Jika tersalah hantar, abaikan mesej ini.\n已收到文件。如为误发，请忽略此消息。',
+      markup:undefined,
+    };
+    if (queued.meta.changes || prior) {
       return { text:'已收到，仅作核对登记。请照常在销售页发放抽奖机会。', markup:undefined };
     }
   } else if (await db.prepare('SELECT 1 '+active).bind(chatId).first()) {
     return { text:'文件过大（超过 20 MB），无法核对。请照常在销售页发放抽奖机会。', markup:undefined };
   }
-  return { text:`本次未登记。您的 Telegram ID 是 ${chatId}。如需登记销售单据，请联系管理员绑定。如为误发，请忽略此消息。`, markup:undefined };
+  return {
+    text:'Fail ini tidak dapat diproses. Jika tersalah hantar, abaikan mesej ini.\n此文件无法处理。如为误发，请忽略此消息。',
+    markup:undefined,
+  };
 }
 
 export async function listInvoiceJobs(db: D1Database, rawLimit = '20') {

@@ -40,6 +40,7 @@ function page(t:TestContext) {
   const prompts:string[]=[], unexpected:string[]=[], history:string[]=[], previews:string[]=[], invoices:string[]=[];
   const outcome=Promise.withResolvers<object>();
   const options={
+    passwordConfigured:true,
     login:(code:string):object=>account(code),preview:():object=>({lock}),
     grant:(_body:unknown,_headers:unknown):object=>{ throw Error('Unexpected simulated grant'); },
     detect:():object=>[{rawValue:'unrelated'},qr],stops:0,allowLogout:false,
@@ -55,7 +56,7 @@ function page(t:TestContext) {
     if(path==='/api/salesman/login') return options.login(body.code);
     if(method==='POST' && path==='/api/salesman/customer') return {customer:{memberCode:body.memberCode,maskedPhone:'*******0000'}};
     if(method==='POST' && path==='/api/salesman/grants') return options.grant(body,headers);
-    if(path==='/api/salesman/me') return account(token);
+    if(path==='/api/salesman/me') return {salesman:{...account(token).salesman,passwordConfigured:options.passwordConfigured}};
     if(!method && path.startsWith('/api/salesman/grants?')) return {grants:[],total:0};
     if(!method && path.startsWith('/api/salesman/redemptions?')) {history.push(token);return empty;}
     if(method==='POST' && path==='/api/salesman/redemptions/lock'){
@@ -73,7 +74,7 @@ function page(t:TestContext) {
     assert.deepEqual(unexpected,[]);
     assert.ok(invoices.length<=1,'never resubmit a confirmation');
   });
-  const context = {createSalesmanFlow,salesmanErrorText,apiRequest,document,window,URLSearchParams,confirm,navigator,BarcodeDetector,
+  const context = {createStaffPage:()=>({start(){},end(){}}),createSalesmanFlow,salesmanErrorText,apiRequest,document,window,URLSearchParams,confirm,navigator,BarcodeDetector,
     performance:{now:()=>0},clearInterval(){},setInterval:()=>1};
   const checkout=runInNewContext(pageSource,context);
   const login=(code='FIRST')=>{
@@ -104,6 +105,25 @@ function page(t:TestContext) {
   };
   return {get,login,checkout,navigateBack,document,options,prompts,history,previews,manual,submitInvoice,outcome,canLeave};
 }
+
+test('without a password the grant stays disabled after lookup, including a programmatic submit',async t=>{
+  const {get,login,options}=page(t);
+  options.passwordConfigured=false;
+  let attempts=0;
+  options.grant=()=>{attempts++;return {};};
+  await login();
+  get('memberCode').value='DEMO';
+  await get('lookupForm').onsubmit(submit);
+  assert.match(get('customer').textContent,/DEMO/);
+  assert.equal(get('grantBtn').disabled,true);
+  assert.equal(get('purchaseFields').disabled,true);
+  assert.match(get('grantStatus').textContent,/请联系管理员设置备用密码后再发放/);
+  get('saleReference').value='DEMO-101';
+  get('purchaseQuantity').value='1';
+  get('confirmed').checked=true;
+  await get('grantForm').onsubmit(submit);
+  assert.equal(attempts,0);
+});
 
 test('a mismatched grant never unlocks the next invoice or reports success until the original receipt is confirmed',async t=>{
   const {get,login,options,canLeave}=page(t);

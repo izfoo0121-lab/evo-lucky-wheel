@@ -1,8 +1,10 @@
 import { setupCheckout, formatClubTime } from './redemptions.js?v=3';
 import { apiRequest } from './api.js';
+import { createStaffPage } from './staff.js';
 import { createSalesmanFlow, salesmanErrorText } from './salesman-flow.js?v=3';
 const $ = id => document.getElementById(id);
 const flow = createSalesmanFlow({ api: apiRequest });
+const page = createStaffPage();
 let offset = 0, refreshSequence = 0, lookupBusy = false, loginAttempt = null;
 const limit = 25;
 function status(message, error = false) { $('status').textContent = message; $('status').classList.toggle('error', error); }
@@ -47,24 +49,39 @@ function render() {
   $('identity').textContent = s.salesman ? `${s.salesman.name} · ${s.salesman.code}` : '';
   const locked = Boolean(s.pending || s.receipt || s.busy);
   $('memberCode').disabled = locked; $('lookupBtn').disabled = locked || lookupBusy;
-  $('purchaseFields').disabled = locked || !s.customer;
-  $('grantBtn').disabled = s.busy || Boolean(s.receipt) || (!s.pending && !s.customer);
+  const noPassword = s.salesman?.passwordConfigured === false;
+  $('purchaseFields').disabled = noPassword || locked || !s.customer;
+  $('grantBtn').disabled = noPassword || s.busy || Boolean(s.receipt) || (!s.pending && !s.customer);
+  if (noPassword) grantNote('请联系管理员设置备用密码后再发放', 'error');
   $('grantBtn').textContent = s.pending && !s.busy ? '用原单据编号重试并查询结果' : '确认购买并发放 1 次抽奖机会';
   $('nextPurchaseBtn').hidden = !s.receipt;
   const customer = s.customer ? `请核对会员编号 ${s.customer.memberCode} 和手机号 ${s.customer.maskedPhone}` : '请顾客出示 EVO 会员编号。';
   if ($('customer').textContent !== customer) $('customer').textContent = customer;
   if (s.receipt) $('receipt').textContent = `单据编号 ${s.receipt.saleReference}\n发放编号 ${s.receipt.id}`;
 }
-const checkout=setupCheckout(flow.request,sessionExpired,useNote);
+const checkout=setupCheckout(flow.request,sessionExpired,useNote,page.telegram ? page.ask : null);
+function pendingWarnings() {
+  const invoice = checkout.pendingReference();
+  const grant = flow.state.pending?.body.saleReference;
+  const warnings = [];
+  if (invoice) warnings.push('核销未确认，单据编号 ' + invoice);
+  if (grant) warnings.push('发放未确认，单据编号 ' + grant);
+  if (warnings.length) warnings.push('请记下单号，重新登录后先查核销记录和发放记录，切勿重复发放或抵扣。');
+  return warnings;
+}
 function sessionExpired() {
-  logout();
+  // Capture unresolved references before clearing both in-memory flows.
+  const warnings = pendingWarnings();
+  if (!warnings.length) warnings.push('请先查核销记录和发放记录，切勿重复发放或抵扣。');
+  logout(['登录已过期或失效，请从 Telegram 菜单重新打开。', ...warnings].join('\n'));
   status('登录已失效，请重新登录。如已提交，请按原单号查核销记录，按正式 AutoCount 单据编号、会员和条数查发放记录。无法确认时请联系管理员，切勿另开单或重复发放。',true);
 }
 function endLogin() {
   if (loginAttempt?.button) loginAttempt.button.disabled = false;
   loginAttempt = null;
 }
-function logout() {
+function logout(notice) {
+  page.end(notice);
   checkout.reset(); flow.logout(); refreshSequence++; lookupBusy = false; endLogin();
   grantNote('请填写正式 AutoCount 单据编号，重试时请沿用原编号。');
   offset = 0; $('password').value = ''; $('grantRows').replaceChildren();
@@ -125,7 +142,7 @@ for (const form of document.querySelectorAll('form')) {
   }, true);
 }
 $('loginForm').addEventListener('submit', async event => {
-  event.preventDefault(); if (loginAttempt) return;
+  event.preventDefault(); if (page.telegram || loginAttempt) return;
   const attempt = loginAttempt = { button: event.submitter };
   if (attempt.button) attempt.button.disabled = true;
   const password = $('password').value; $('password').value = '';
@@ -142,7 +159,7 @@ $('lookupForm').addEventListener('submit', async event => {
 });
 for (const id of ['saleReference', 'purchaseQuantity']) $(id).addEventListener('input', () => { $('confirmed').checked = false; });
 $('grantForm').addEventListener('submit', async event => {
-  event.preventDefault(); if (flow.state.busy || flow.state.receipt) return;
+  event.preventDefault(); if (flow.state.salesman?.passwordConfigured === false || flow.state.busy || flow.state.receipt) return;
   if (!flow.state.pending && (!flow.state.customer || !$('confirmed').checked)) return;
   const generation = flow.current(); const payload = { memberCode: flow.state.customer?.memberCode, saleReference: $('saleReference').value.trim().toUpperCase(), purchaseQuantity: Number($('purchaseQuantity').value) };
   const promise = flow.grant(payload); render();
@@ -169,20 +186,28 @@ $('nextPurchaseBtn').addEventListener('click', () => { flow.newPurchase(); $('lo
 $('refreshBtn').addEventListener('click', () => refresh());
 $('previousBtn').addEventListener('click', () => refresh(Math.max(0, offset - limit)));
 $('nextBtn').addEventListener('click', () => refresh(offset + limit));
-$('logoutBtn').addEventListener('click', () => {
-  const invoice = checkout.pendingReference();
-  const grant = flow.state.pending?.body.saleReference;
-  const warnings = [];
-  if (invoice) warnings.push('核销结果尚未确认，请记下单据编号 ' + invoice + '，重新登录后先查核销记录，避免重复抵扣。');
-  if (grant) warnings.push('发放结果尚未确认，请记下单据编号 ' + grant + '，重新登录后先查发放记录，避免重复发放。');
-  if (warnings.length && !window.confirm(warnings.join('\n') + '\n确定退出登录吗？')) return;
-  logout();
+$('logoutBtn').addEventListener('click', async () => {
+  const warnings = pendingWarnings();
+  if (warnings.length) {
+    const prompt = warnings.join('\n') + '\n确定退出登录吗？';
+    if (!(page.telegram ? await page.ask(prompt) : window.confirm(prompt))) return;
+  }
+  logout(['已退出。', ...warnings].join('\n'));
   status('已退出登录。');
 });
 window.addEventListener('beforeunload', event => { if (flow.state.pending) { event.preventDefault(); event.returnValue = ''; } });
 window.addEventListener('pagehide', () => {
   const uncertain = checkout.pendingReference() || flow.state.pending;
-  logout();
+  if (uncertain && page.telegram) sessionExpired();
+  else logout();
   status(uncertain ? '请重新登录，先查核销记录和发放记录，切勿重复抵扣或发放。' : '');
 });
 render();
+void page.start(apiRequest, '/api/salesman/telegram-login', async data => {
+  flow.logout();
+  flow.state.token = data.token;
+  flow.state.salesman = data.salesman;
+  render();
+  void checkout.load();
+  await refresh(0);
+}, sessionExpired);

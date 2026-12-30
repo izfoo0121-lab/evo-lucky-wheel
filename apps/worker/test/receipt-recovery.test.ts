@@ -26,6 +26,7 @@ function view() {
     return nodes.get(id);
   };
   const context:any={
+    createStaffPage:()=>({start(){},end(){}}),
     document:{getElementById:get,createElement:element,querySelectorAll:()=>[],addEventListener(){}},
     window:{addEventListener(){}}, URLSearchParams, clearInterval, setInterval:()=>0,
     performance:{now:()=>0},
@@ -189,10 +190,12 @@ test('grant and receipt dates refer to the same Malaysian day even on a UTC devi
   assert.equal(s.get('grantRows').children[0].children[3].textContent,'已冲正');
 });
 
-function sellerSession(invoice:string, grant=''){
+function sellerSession(invoice:string, grant='',telegram=false){
   const {context,get}=view();
   const state:any={token:'synthetic',pending:grant?{body:{saleReference:grant}}:null};
-  const prompts:string[]=[];
+  const prompts:string[]=[],notices:string[]=[];
+  context.createStaffPage=()=>({telegram,start(){},end(text:string){notices.push(text);},
+    ask(message:string){prompts.push(message);return true;}});
   let expired!:()=>void;
   context.window.confirm=(value:string)=>{prompts.push(value);return false;};
   context.createSalesmanFlow=()=>({state,logout(){state.token='';state.pending=null;}});
@@ -205,8 +208,37 @@ function sellerSession(invoice:string, grant=''){
     return {pendingReference:()=>invoice,reset(){invoice='';}};
   };
   runInNewContext(seller,context);
-  return {get,state,prompts,expired,reference:()=>invoice};
+  return {get,state,prompts,notices,expired,reference:()=>invoice};
 }
+
+test('Telegram session expiry preserves pending references once, warns even on a clean session and never resubmits',()=>{
+  for(const invoice of ['','INV-01']) for (const grant of ['','GRANT-02']){
+    const f=sellerSession(invoice,grant,true);
+    f.expired();
+    assert.equal(f.state.token,'');
+    assert.equal(f.state.pending,null);
+    assert.equal(f.reference(),'');
+    assert.equal(f.prompts.length,0);
+    assert.equal(f.notices.length,1);
+    const notice=f.notices[0]!;
+    assert.match(notice,/过期.*Telegram/);
+    assert.match(notice,/先查核销记录和发放记录，切勿重复发放或抵扣/);
+    assert.equal(/核销.*INV-01/.test(notice),!!invoice);
+    assert.equal(/发放.*GRANT-02/.test(notice),!!grant);
+    assert.doesNotMatch(notice,/undefined|synthetic/);
+  }
+});
+
+test('Telegram manual exit stays short unless a transaction remains unconfirmed',async()=>{
+  const clean=sellerSession('','',true);
+  await clean.get('logoutBtn').onclick();
+  assert.deepEqual(clean.notices,['已退出。']);
+  assert.equal(clean.prompts.length,0);
+  const pending=sellerSession('INV-01','GRANT-02',true);
+  await pending.get('logoutBtn').onclick();
+  assert.equal(pending.prompts.length,1);
+  assert.match(pending.notices[0]!,/已退出。.*INV-01.*GRANT-02/s);
+});
 
 test('cancelling logout preserves an uncertain receipt, including a simultaneous pending grant',()=>{
   for(const grant of ['', 'GRANT-02']){

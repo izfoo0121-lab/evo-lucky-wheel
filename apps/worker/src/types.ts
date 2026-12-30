@@ -23,6 +23,7 @@ export interface Env {
   TG_BOT_TOKEN?: string;
   TG_BOT_USERNAME?: string;
   TG_WEBHOOK_SECRET?: string;
+  TG_OWNER_IDS?: string;
   INVOICE_CHECK_MODE?: string;
   INVOICE_CHECKER_KEY?: string;
   TG_CHANNEL_ID?: string;
@@ -124,7 +125,8 @@ export interface AgentRow {
 
 export interface JwtClaims {
   sub: string;
-  role: 'user' | 'agent' | 'salesman';
+  role: 'user' | 'agent' | 'salesman' | 'telegram-owner' | 'telegram-salesman';
+  staffTelegramId?: string;
   purchaseTelegramId?: string;
   salesmanVersion?: number;
   iat: number;

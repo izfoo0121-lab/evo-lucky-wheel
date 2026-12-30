@@ -8,7 +8,7 @@ Worker 接收销售员私聊发送或转发的 PDF，在 D1 登记待查任务�
 
 1. 依次应用两次迁移。在目标 Worker 项目中通过 `npx wrangler secret put INVOICE_CHECKER_KEY` 交互设置独立随机密钥（至少 32 字符），安全同步给本机检查程序。沿用 `TG_WEBHOOK_SECRET`、`TG_BOT_TOKEN` 和 `ADMIN_API_KEY`，如需配置也用 `npx wrangler secret put <名称>`。下载要求 `TG_API_MODE=real`。密钥不要写入仓库或日志。
 2. 部署后，管理员用 `X-Admin-Key` 请求 `GET /api/admin/salesmen`，核实销售员及本人的 Telegram 数字 ID。对 `PUT /api/admin/salesmen/SELLER_A/telegram` 发送 `{"telegramUserId":"<本人数字ID>"}`。必须是无前导零、最多 16 位的正安全整数字符串。重复绑定同一人有效，传 `{"telegramUserId":null}` 解绑。返回的 `salesman.telegramUserId` 仅管理员可见。错误为 403 `ADMIN_FORBIDDEN`、400 `INVALID_TELEGRAM_ID`、404 `SALESMAN_NOT_FOUND`、409 `TELEGRAM_ID_IN_USE`。
-3. 将 Worker 变量 `INVOICE_CHECK_MODE` 设为 `shadow` 开始收件。仅登记已绑定且启用的销售员，已知大小超过 20 MiB 的文件不入队，大小未知可入队。未能匹配时，机器人回复发送者自己的 ID，方便联系管理员。清除开关或改为其他值即停止收件，仍可处理存量任务。
+3. 将 Worker 变量 `INVOICE_CHECK_MODE` 设为 `shadow` 开始收件。仅登记已绑定且启用的销售员，已知大小超过 20 MiB 的文件不入队，大小未知可入队。未匹配时仅回复中性提示。请本人私聊 Bot 发送 `/id` 获取数字 ID，勿用 PDF 查号。绑定也会开通启用中销售员的 Telegram 工作台，详见[私聊登记和撤销](phase-1d-telegram.md#私聊登记和撤销)。清除开关或改为其他值即停止收件，仍可处理存量任务。
 
 ## 本机接口
 

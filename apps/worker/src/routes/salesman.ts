@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { AppError } from '../db/helpers.ts';
 import { verifyJwt } from '../lib/crypto.ts';
 import type { AppContextEnv } from '../middleware/auth.ts';
+import { telegramStaffLogin } from '../services/telegram-staff.ts';
 import { admitRate, createGrant, findCustomer, getAccess, listGrants, loginSalesman, presentAccess } from '../services/ticket-grants.service.ts';
 
 export const salesmanRoutes=new Hono<AppContextEnv>();
@@ -11,12 +12,16 @@ async function readObject(req:{json:()=>Promise<unknown>}) {
  if(!value||typeof value!=='object'||Array.isArray(value))throw new AppError(400,'INVALID_BODY','A JSON object is required');return value as Record<string,unknown>;
 }
 salesmanRoutes.post('/login',async c=>c.json(await loginSalesman(c.env,await readObject(c.req),c.req.header('CF-Connecting-IP')||'unknown')));
+salesmanRoutes.post('/telegram-login', telegramStaffLogin('telegram-salesman'));
 salesmanRoutes.use('*',async(c,next)=>{
+ c.header('Cache-Control','private, no-store');
  const token=c.req.header('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
  const claims=token?await verifyJwt(token,c.env.JWT_SECRET):null;
- if(!claims||claims.role!=='salesman'||!Number.isSafeInteger(claims.salesmanVersion))throw new AppError(401,'INVALID_SALESMAN_TOKEN','Salesman session required');
- const row=await getAccess(c.env,claims.sub);
- if(row.is_active!==1||!row.password_hash||row.token_version!==claims.salesmanVersion)throw new AppError(401,'INVALID_SALESMAN_TOKEN','Session expired or invalid');
+ const telegram=claims?.role==='telegram-salesman';
+ if(!claims||(!telegram&&claims.role!=='salesman')||!Number.isSafeInteger(claims.salesmanVersion))throw new AppError(401,'INVALID_SALESMAN_TOKEN','Salesman session required');
+ const row=await getAccess(c.env,claims.sub,telegram?'admin':'salesman');
+ const authorized=telegram ? !!claims.staffTelegramId && row.telegram_user_id===claims.staffTelegramId : !!row.password_hash;
+ if(row.is_active!==1||!authorized||row.token_version!==claims.salesmanVersion)throw new AppError(401,'INVALID_SALESMAN_TOKEN','Session expired or invalid');
  c.set('salesmanId',row.id);c.set('salesmanVersion',claims.salesmanVersion!);await next();
 });
 salesmanRoutes.get('/me',async c=>c.json({salesman:presentAccess(await getAccess(c.env,c.get('salesmanId')))}));

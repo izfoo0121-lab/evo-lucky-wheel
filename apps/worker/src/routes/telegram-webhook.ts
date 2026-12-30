@@ -3,6 +3,7 @@ import { AppError } from '../db/helpers.ts';
 import { timingSafeEqualStr } from '../lib/crypto.ts';
 import { sendTelegramMessage, TelegramRejected } from '../lib/telegram.ts';
 import { clubUrl, parseCommand, telegramMenu } from '../lib/telegram-menu.ts';
+import { activeTelegramSalesman, isTelegramOwner } from '../services/telegram-staff.ts';
 import { parseInvoiceDocument, prepareInvoiceReply } from '../services/invoice-checker.service.ts';
 import { deferTelegramChat, rejectTelegramAlerts, setTelegramAlerts, type TelegramConsent } from '../services/telegram-alerts.ts';
 import type { AppContextEnv } from '../middleware/auth.ts';
@@ -83,7 +84,7 @@ telegramWebhookRoutes.post('/', async (c) => {
     throw new AppError(503, 'TG_CONFIG_MISSING', 'Bot not configured');
   }
   // Unsubscribing must still work if the Mini App URL is missing or being changed.
-  const url = command === 'invoice' || command === 'stop' || command === 'channel' ? null : clubUrl(env, arg);
+  const url = command === 'id' || command === 'invoice' || command === 'stop' || command === 'channel' ? null : clubUrl(env, arg);
 
   const db = env.DB;
   const chatId = String(message.chat.id);
@@ -114,9 +115,21 @@ telegramWebhookRoutes.post('/', async (c) => {
     const alerts = command === 'notify' || command === 'stop'
       ? await setTelegramAlerts(db, chatId, command === 'notify', update_id, message.date)
       : undefined;
-    const { text, markup } = command === 'invoice'
+    const { text, markup } = command === 'id'
+      ? {text:`Telegram ID: ${chatId}`, markup:undefined}
+      : command === 'invoice'
       ? await prepareInvoiceReply(db, update_id, chatId, parsed)
       : telegramMenu(env, url, command, alerts);
+    if (command === 'menu' && url && markup) {
+      // Only extend this verified private reply. On lookup failure send the
+      // unchanged customer menu, even if the sender may also be an owner.
+      try {
+        const seller = await activeTelegramSalesman(env, chatId);
+        const owner = isTelegramOwner(env, chatId);
+        if (owner) markup.inline_keyboard.push([{text:'老板后台',web_app:{url:new URL('/admin',url).href}}]);
+        if (seller) markup.inline_keyboard.push([{text:'销售员工作台',web_app:{url:new URL('/salesman',url).href}}]);
+      } catch { /* No staff buttons. */ }
+    }
     const attempt = await db.prepare(`UPDATE telegram_updates SET sent=-1
       WHERE update_id=? AND received_at=? AND sent=0
       RETURNING (SELECT p.command_date FROM telegram_alert_settings p WHERE p.chat_id=?) AS consent_date,

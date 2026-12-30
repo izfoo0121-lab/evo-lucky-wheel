@@ -8,6 +8,7 @@ import { AppError } from '../db/helpers.ts';
 import { bindSalesmanTelegram, createSalesman, listAcquisitions, listSalesmen, updateSalesman } from '../services/salesman.service.ts';
 import { Hono } from 'hono';
 import { requireAdminKey, type AppContextEnv } from '../middleware/auth.ts';
+import { telegramStaffLogin } from '../services/telegram-staff.ts';
 import { settleMatureCommissions } from '../services/wallet.service.ts';
 import { reclaimExpiredGuestHolds } from '../services/wheel.service.ts';
 
@@ -17,6 +18,7 @@ adminRoutes.use('/ticket-grants/*', async (c,next) => {
   c.header('Cache-Control','private, no-store');
   await next();
 });
+adminRoutes.post('/telegram-login', telegramStaffLogin('telegram-owner'));
 adminRoutes.use('*', requireAdminKey);
 
 // Separate from campaign history. A global policy restore must never reopen

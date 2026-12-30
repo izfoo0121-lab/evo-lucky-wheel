@@ -33,7 +33,7 @@ assert.equal(v.SMS_PROVIDER, 'staging_owner');
 assert.equal(v.ALLOW_MOCK_OTP, 'false');
 assert.equal(v.TURNSTILE_MODE, 'real');
 assert.equal(v.TG_API_MODE, 'real');
-assert.ok(!Object.keys(v).some(k => /SECRET|TOKEN|ADMIN_API_KEY|STAGING_OTP|MOCK_OTP_CODE/.test(k)));
+assert.ok(!Object.keys(v).some(k => /SECRET|TOKEN|ADMIN_API_KEY|STAGING_OTP|MOCK_OTP_CODE|TG_OWNER_IDS/.test(k)));
 const parent = join(root, '.wrangler');
 // Pinned 23-file public subset of the reviewed 833656ec snapshot. No private
 // Wrangler files or historical Functions are inputs to the asset pair.

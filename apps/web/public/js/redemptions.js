@@ -6,7 +6,7 @@ export function formatClubTime(seconds){
   return new Date(seconds*1000).toLocaleString('zh-CN',{timeZone:'Asia/Kuala_Lumpur',hour12:false})+' MYT';
 }
 
-export function receiptHistory(request,owner,logout){
+export function receiptHistory(request,owner,logout,ask=message=>confirm(message)){
   const base=owner?'/api/admin/club-redemptions':'/redemptions';
   const limit=25;
   let seq=0,offset=0,applied='';
@@ -66,7 +66,7 @@ export function receiptHistory(request,owner,logout){
           const btn=document.createElement('button');
           btn.className='btn btn-ghost';btn.textContent='标为'+label;
           btn.onclick=async()=>{
-            if(generation!==seq||!confirm('将单据 '+row.sale_reference+' 标为'+label+'？仅更改对账状态，不退券。'))return;
+            if(generation!==seq||!await ask('将单据 '+row.sale_reference+' 标为'+label+'？仅更改对账状态，不退券。')||generation!==seq)return;
             td.querySelectorAll('button').forEach(b=>b.disabled=true);
             try{
               const response=await request(base+'/'+row.id,{method:'PUT',body:{previous:row.review,revision:row.review_version,decision}});
@@ -89,7 +89,7 @@ export function receiptHistory(request,owner,logout){
     if(owner)$('usesSeller').replaceChildren();}};
 }
 
-export function setupCheckout(request,logout,notify){
+export function setupCheckout(request,logout,notify,ask){
   const history=receiptHistory(request,false,logout);
   let session=0,scan=0,lock=null,pending=null,busy=false,deadline=0,timer;
   const video=$('scanPreview');
@@ -219,7 +219,10 @@ export function setupCheckout(request,logout,notify){
         stacked:$('useStack').checked,confirmed:$('useCheck').checked};
       if(/^TMP-[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}$/.test(body.saleReference))
         return say('核销须填写正式 AutoCount 单据编号，不能使用发放抽奖机会的临时编号。','error');
-      if(!confirm('确认单据 '+body.saleReference+' 抵扣 '+money(lock.discount_cents)+'，应收 '+money(body.amountCents-lock.discount_cents)+'？'))return;
+      const question = '确认单据 '+body.saleReference+' 抵扣 '+money(lock.discount_cents)+'，应收 '+money(body.amountCents-lock.discount_cents)+'？';
+      const original = lock;
+      if (!(ask ? await ask(question) : confirm(question)) || current!==session || original!==lock || busy) return;
+      if (performance.now()>=deadline) return tick();
       pending=body;
     }
     busy=true;render();say('正在确认核销，请勿重复开单。','busy');

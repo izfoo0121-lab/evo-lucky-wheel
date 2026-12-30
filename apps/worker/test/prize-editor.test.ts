@@ -12,7 +12,12 @@ const url = '/api/admin/prize-drafts';
 const coupon = {cents:200, label:'Welcome', weight:100, days:14, delay:0, stock:null, active:true, minUnits:1};
 const pool = {revision:1, pool:'WELCOME', daily:1000, monthly:2000, maxCents:200, history:[], prizes:[coupon]};
 
-function setup(respond:(path:string,body:any)=>any) {
+function setup(respond:(path:string,body:any)=>any, options:{
+  ask?:(text:string)=>boolean;
+  stockInput?:(title:string,initial:number|string,validate:(value:string)=>string)=>Promise<string|null>;
+  prompt?:()=>string;
+  alert?:(text:string)=>void;
+}={}) {
   const controls = new Map<string,any>();
   function element(tag:string) {
     const el:any = {
@@ -36,7 +41,8 @@ function setup(respond:(path:string,body:any)=>any) {
     return controls.get(id);
   }
   const start = runInNewContext(source+'\nsetupPoolEditor;',{
-    document:{getElementById:get,createElement:element},confirm:()=>true, prompt:()=>'6', Option:class {},
+    document:{getElementById:get,createElement:element},confirm:()=>true, prompt:options.prompt??(()=>'6'),
+    alert:options.alert, Option:class {},
   });
   const calls:any[]=[];
   let ended=0;
@@ -45,7 +51,7 @@ function setup(respond:(path:string,body:any)=>any) {
     if(path.endsWith('/club-control')) return {current:{revision:1},history:[]};
     if(path.endsWith('/voucher-settings')) return {revision:1,enabled:1,ttl:90};
     return respond(path,opts.body);
-  },()=>{ended++;});
+  },()=>{ended++;},options.ask,options.stockInput);
   const open=async(id='draftPanel')=>{
     get(id).open=true;
     get(id).ontoggle();
@@ -199,6 +205,55 @@ test('a previous Worker ignoring a submitted label cannot present it as saved', 
   assert.match(get('poolStatus').textContent,/无法确认券名称/);
   assert.equal(get('poolItems').children[0],row);
   assert.equal(label.value,'Lunch');
+});
+
+const stocked={...pool,revision:3,prizes:[{...coupon,stockKey:'old',held:2,used:1,stock:9}]};
+test('Telegram stock edits use in-page validation and require confirmation before writing',async()=>{
+  for(const value of [null,'9','3','','1000000','2','cancel-confirm']) {
+    let asked=0, inputs=0;
+    const {get,open,calls}=setup(()=>stocked,{
+      alert:()=>assert.fail(),prompt:()=>assert.fail(),
+      async stockInput(title,initial,validate) {
+        inputs++;
+        assert.match(title,/累计库存上限/);
+        assert.equal(initial,9);
+        for(const bad of ['2','-1','3.1','+4',' 4','1000001']) assert.match(validate(bad),/整数/);
+        for(const good of ['3','1000000','']) assert.equal(validate(good),'');
+        return value==='cancel-confirm'?'4':value;
+      },
+      ask(text){asked++;assert.match(text,/累计库存上限/);return value!=='cancel-confirm';},
+    });
+    get('poolChoice').value='WELCOME';
+    await open('poolPanel');
+    const button=get('poolItems').children[0].children.find((el:any)=>el.textContent==='调整库存');
+    await button.onclick();await settle();
+    const posts=calls.filter(([,method])=>method==='POST');
+    const saved=value!==null && ['3','','1000000'].includes(value);
+    assert.equal(asked,Number(saved || value==='cancel-confirm'));
+    assert.equal(posts.length,Number(saved));
+    if(saved) {
+      assert.equal(posts[0][0],'/api/admin/pools-v2/WELCOME/stock');
+      assert.equal(posts[0][2].stock,value===''?null:Number(value));
+    }
+    get('poolForm').oninput();
+    await button.onclick();
+    assert.match(get('poolStatus').textContent,/请先发布/);
+    assert.equal(inputs,1);
+  }
+});
+
+test('browser stock edits keep native prompts and validation alerts',async()=>{
+  const alerts:string[]=[];
+  const {get,open,calls}=setup(()=>stocked,{prompt:()=>'1.5',alert:message=>alerts.push(message)});
+  get('poolChoice').value='WELCOME';
+  await open('poolPanel');
+  const button=get('poolItems').children[0].children.find((el:any)=>el.textContent==='调整库存');
+  await button.onclick();
+  get('poolForm').oninput();
+  await button.onclick();
+  assert.match(alerts[0],/整数/);
+  assert.match(alerts[1],/请先发布/);
+  assert.equal(calls.some(([,method])=>method==='POST'),false);
 });
 
 for (const action of ['stock','restore']) {

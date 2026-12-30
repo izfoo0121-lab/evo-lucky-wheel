@@ -35,8 +35,10 @@ async function getSalesman(env: Env, id: string) {
 }
 
 export async function listSalesmen(env: Env) {
-  const rows = await env.DB.prepare(selectSalesmen + ' ORDER BY s.created_at DESC, s.id').all<SalesmanRow>();
-  return {salesmen:rows.results.map(row=>present(env,row)),totalVerified:rows.results.reduce((sum,row)=>sum+row.verified_count,0)};
+  const rows = await env.DB.prepare(`SELECT s.*, a.password_hash IS NOT NULL AS configured
+    FROM (${selectSalesmen}) s LEFT JOIN salesman_access a ON a.salesman_id=s.id ORDER BY s.created_at DESC, s.id`)
+    .all<SalesmanRow & {configured:number}>();
+  return {salesmen:rows.results.map(row=>({...present(env,row),passwordConfigured:!!row.configured})),totalVerified:rows.results.reduce((sum,row)=>sum+row.verified_count,0)};
 }
 
 export async function createSalesman(env: Env, input: { name?: unknown; code?: unknown }) {
@@ -63,14 +65,16 @@ export async function bindSalesmanTelegram(env: Env, id: string, telegramUserId:
       !/^[1-9][0-9]{0,15}$/.test(telegramUserId) || !Number.isSafeInteger(Number(telegramUserId)))) {
     throw new AppError(400,'INVALID_TELEGRAM_ID','Expected a positive Telegram user ID as a string or null');
   }
-  // The unique index arbitrates concurrent bindings. A skipped update on an existing row is a conflict.
-  const row = await env.DB.prepare(`UPDATE OR IGNORE salesmen SET telegram_user_id=? WHERE id=?
-    RETURNING *, (SELECT count(*) FROM salesman_acquisitions WHERE salesman_id=?) AS verified_count`)
-    .bind(telegramUserId,id,id).first<SalesmanRow>();
-  if (!row) {
-    await getSalesman(env,id);
-    throw new AppError(409,'TELEGRAM_ID_IN_USE','Telegram ID already in use');
-  }
+  // Revoke an existing binding in the same transaction. Rebinding the original
+  // ID must not resurrect old sessions. A conflict or repeat leaves them alone.
+  const [, changed] = await env.DB.batch([
+    env.DB.prepare(`UPDATE salesman_access SET token_version=token_version+1 WHERE salesman_id=?
+      AND EXISTS (SELECT 1 FROM salesmen WHERE id=? AND telegram_user_id IS NOT NULL AND telegram_user_id IS NOT ?)
+      AND NOT EXISTS (SELECT 1 FROM salesmen WHERE telegram_user_id=?)`).bind(id,id,telegramUserId,telegramUserId),
+    env.DB.prepare('UPDATE OR IGNORE salesmen SET telegram_user_id=? WHERE id=?').bind(telegramUserId,id),
+  ]);
+  const row = await getSalesman(env,id);
+  if (!changed?.meta.changes) throw new AppError(409,'TELEGRAM_ID_IN_USE','Telegram ID already in use');
   return {salesman:present(env,row)};
 }
 

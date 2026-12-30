@@ -1,7 +1,7 @@
 import type { Env } from '../types.ts';
 import { AppError } from '../db/helpers.ts';
 
-const commands = ['start', 'menu', 'wheel', 'vouchers', 'member', 'help', 'channel', 'notify', 'stop'] as const;
+const commands = ['start', 'menu', 'wheel', 'vouchers', 'member', 'help', 'channel', 'notify', 'stop', 'id'] as const;
 type Command = typeof commands[number];
 type Alerts = 'enabled' | 'disabled' | 'unlinked';
 type View = 'wheel' | 'vouchers' | 'member';
@@ -48,7 +48,7 @@ export function clubUrl(env: Env, arg: string): URL {
 
 const alertHelp = 'Peringatan adalah pilihan. Taip /notify untuk menerima makluman putaran baharu, baucar baharu dan baucar yang hampir tamat tempoh. Tiada mesej promosi. Taip /stop untuk berhenti pada bila-bila masa.';
 
-export function telegramMenu(env: Env, base: URL | null, command: Command, alerts?: Alerts) {
+export function telegramMenu(env: Env, base: URL | null, command: Exclude<Command,'id'>, alerts?: Alerts) {
   const channel = channelUrl(env.TG_CHANNEL_URL);
   const app = (text: string, view?: View): Button => {
     if (!base) throw new AppError(503, 'TG_CONFIG_MISSING', 'Invalid Mini App URL');

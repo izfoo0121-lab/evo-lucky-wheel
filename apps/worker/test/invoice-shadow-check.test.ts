@@ -212,8 +212,8 @@ test('unbound and disabled senders receive the same neutral reply, including for
   await ok(await s.post(3,{document:{...document,file_size:21*1024*1024}}));
   assert.equal(s.messages.length,3);
   assert.equal(new Set(s.messages).size,1);
-  assert.match(s.messages[0]!,/Telegram ID.*42.*管理员绑定/);
-  assert.doesNotMatch(s.messages[0]!,/停用|SELLER|已绑定|未绑定/);
+  assert.equal(s.messages[0]!, 'Fail ini tidak dapat diproses. Jika tersalah hantar, abaikan mesej ini.\n此文件无法处理。如为误发，请忽略此消息。');
+  assert.doesNotMatch(s.messages[0]!,/停用|SELLER|绑定|管理|销售|后台|工作台|Telegram ID|admin|jurujual|kakitangan/i);
   assert.deepEqual(s.rows(),[]);
 });
 
@@ -252,7 +252,8 @@ test('429 and chat cooldown keep both queued documents, even after unbinding and
   await ok(await s.bind('42','SELLER_B'));
   await ok(await s.post(2));
   await ok(await s.post(2));
-  assert.deepEqual(s.messages,[received,received,received]);
+  const neutral = 'Fail telah diterima. Jika tersalah hantar, abaikan mesej ini.\n已收到文件。如为误发，请忽略此消息。';
+  assert.deepEqual(s.messages,[received,neutral,neutral]);
   assert.deepEqual(s.rows(),initial);
   assert.deepEqual(s.snapshot(),s.before);
 });

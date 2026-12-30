@@ -1,8 +1,11 @@
 import { receiptHistory, formatClubTime } from './redemptions.js?v=2';
 import { setupPoolEditor } from './admin-pools.js';
 import { apiRequest, formatDateTime } from './api.js';
+import { createStaffPage } from './staff.js';
 const $ = (id) => document.getElementById(id);
+const page = createStaffPage();
 let adminKey = '';
+let adminToken = '';
 let session = 0;
 let selected = null;
 let offset = 0;
@@ -27,6 +30,8 @@ function adminErrorText(error) {
     INVALID_PAGINATION: '分页参数无效，请刷新后重试。',
     INVALID_PASSWORD: '密码长度须为 12 至 128 个字符。',
     INVALID_QUOTA: '发放额度须为 0 至 1,000,000 的整数。',
+    INVALID_TELEGRAM_ID: '请输入正确的 Telegram 数字 ID。',
+    TELEGRAM_ID_IN_USE: '此 Telegram ID 已被使用，请核对后重试。',
     INVALID_SALESMAN_NAME: '销售员姓名须为 1 至 80 个字符。',
     INVALID_SALES_CODE: '销售员代码须为 3 至 32 位，只能使用英文字母、数字、下划线或连字符。',
     INVALID_WEBAPP_URL: '活动页地址配置有误，请联系管理员。',
@@ -39,7 +44,11 @@ function adminErrorText(error) {
   return '请求失败，请稍后重试。';
 }
 function status(message, error = false) { $('status').textContent = message; $('status').classList.toggle('error', error); }
-function request(path = '', options = {}) { return apiRequest(`/api/admin/salesmen${path}`, { ...options, headers: { 'X-Admin-Key': adminKey } }); }
+function adminApi(path, options = {}) {
+  const auth = adminToken ? {token: adminToken} : {headers: {'X-Admin-Key': adminKey}};
+  return apiRequest(path, {...options, ...auth});
+}
+function request(path = '', options = {}) { return adminApi(`/api/admin/salesmen${path}`, options); }
 function cell(row, value) { const el = document.createElement('td'); el.textContent = String(value ?? ''); row.append(el); return el; }
 function button(text, handler) { const el = document.createElement('button'); el.type = 'button'; el.className = 'btn btn-ghost'; el.textContent = text; el.addEventListener('click', () => action(el, handler)); return el; }
 async function action(control, handler, release = () => { control.disabled = false; }) {
@@ -65,8 +74,8 @@ $('testOtpForm').addEventListener('submit', event => {
   const current = lookupVersion;
   const generation = session;
   action(event.submitter, async () => {
-    const result = await apiRequest('/api/admin/staging-otp', {
-      method: 'POST', headers: { 'X-Admin-Key': adminKey }, body: { phone: $('testPhone').value.trim() },
+    const result = await adminApi('/api/admin/staging-otp', {
+      method: 'POST', body: { phone: $('testPhone').value.trim() },
     });
     if (generation !== session || current !== lookupVersion) return;
     status('');
@@ -74,14 +83,14 @@ $('testOtpForm').addEventListener('submit', event => {
     testOtpTimer = setTimeout(clearTestOtp, Math.min(30000, Math.max(0, result.expiresAt * 1000 - Date.now())));
   });
 });
-const resetPoolEditor = setupPoolEditor((path, options) =>
-  apiRequest(path, { ...options, headers: { 'X-Admin-Key': adminKey } }), logout);
-const uses=receiptHistory((path,options)=>apiRequest(path,{...options,headers:{'X-Admin-Key':adminKey}}),true,logout);
+const resetPoolEditor = setupPoolEditor(adminApi, logout, page.ask, page.stockInput);
+const uses=receiptHistory(adminApi,true,logout,page.ask);
 function endLogin() {
   if (loginButton) loginButton.disabled = false;
   loginButton = null;
 }
 function logout() {
+  page.end();
   endLogin();
   $('refreshBtn').disabled = false;
   uses.clear();
@@ -89,13 +98,52 @@ function logout() {
   clearTestOtp();
   $('testOtpForm').reset();
   $('testOtpPanel').hidden = true;
-  adminKey = ''; session++; detailRequest++; selected = null;
+  adminKey = ''; adminToken = ''; session++; detailRequest++; selected = null;
   closeReversal();
   $('reversalOperator').value = '';
   $('reversalResult').textContent = '';
   $('adminKey').value = ''; $('dashboard').hidden = true; $('loginPanel').hidden = false;
   $('salesRows').replaceChildren(); $('detailRows').replaceChildren(); $('detailsPanel').hidden = true;
   $('createForm').reset(); accessSelected = null; accessSequence++; grantsSequence++; accessSaving = false; $('accessPanel').hidden = true; $('accessForm').reset(); $('allGrantRows').replaceChildren(); $('grantsSummary').textContent = ''; $('grantPageLabel').textContent = ''; status('已退出。');
+}
+function telegramBinding(row, salesman) {
+  const original = salesman.telegramUserId || '';
+  const td = cell(row, original || '未绑定');
+  td.className = 'tg-binding';
+  const input = document.createElement('input');
+  input.className = 'input';
+  input.inputMode = 'numeric';
+  input.autocomplete = 'off';
+  input.ariaLabel = salesman.name + ' 的 Telegram ID';
+  input.placeholder = original ? '输入新 ID' : '输入数字 ID';
+  const note = document.createElement('small');
+  note.role = 'status';
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const generation = session;
+  async function update(value) {
+    if (value !== null && (!/^[1-9]\d{0,15}$/.test(value) || !Number.isSafeInteger(Number(value)))) {
+      note.textContent = '请输入有效的 Telegram 数字 ID。';
+      return;
+    }
+    if (value === original) { note.textContent = '此 ID 已绑定。'; return; }
+    const label = value === null ? '解绑 ' + original : original ? '从 ' + original + ' 改绑为 ' + value : '绑定 ' + value;
+    if (!await page.ask(`确认将 ${salesman.name}（${salesman.code}）的 Telegram ID ${label}？\n此操作会影响工作台登录和 PDF 收单。`)) return;
+    if (generation !== session || !row.isConnected) return;
+    for (const btn of actions.children) btn.disabled = true;
+    try {
+      await request('/' + encodeURIComponent(salesman.id) + '/telegram', {method:'PUT',body:{telegramUserId:value}});
+      if (generation === session) await loadSales();
+    } catch (error) {
+      note.textContent = adminErrorText(error);
+      throw error;
+    } finally {
+      for (const btn of actions.children) btn.disabled = false;
+    }
+  }
+  actions.append(button(original ? '改绑' : '绑定', () => update(input.value.trim())));
+  if (original) actions.append(button('解绑', () => update(null)));
+  td.append(input, actions, note);
 }
 function renderSales(data) {
   const filter = $('grantFilter').value; $('grantFilter').replaceChildren();
@@ -110,7 +158,15 @@ function renderSales(data) {
   for (const salesman of data.salesmen) {
     const row = document.createElement('tr');
     const name = cell(row, salesman.name); const code = document.createElement('small'); code.className = 'muted'; code.textContent = salesman.code; name.append(code);
-    cell(row, salesman.isActive ? '启用' : '已停用'); cell(row, salesman.verifiedCount);
+    const state = cell(row, salesman.isActive ? '启用' : '已停用');
+    if (salesman.passwordConfigured === false) {
+      const warning = document.createElement('small');
+      warning.className = 'access-warning';
+      warning.textContent = '未设备用密码，暂不能发放';
+      state.append(warning);
+    }
+    cell(row, salesman.verifiedCount);
+    telegramBinding(row, salesman);
     const controls = cell(row, ''); const actions = document.createElement('div'); actions.className = 'actions'; controls.append(actions);
     actions.append(button('复制邀请链接', async () => {
       // Use the configured public URL returned by the server; never inject it into markup.
@@ -149,23 +205,26 @@ async function loadDetails(salesman, nextOffset) {
   $('previousBtn').disabled = offset === 0; $('nextBtn').disabled = offset + limit >= data.total;
   $('pageLabel').textContent = `第 ${Math.floor(offset / limit) + 1} / ${Math.max(1, Math.ceil(data.total / limit))} 页`;
 }
+async function openDashboard(generation) {
+  await loadSales();
+  if (generation !== session) return;
+  $('loginPanel').hidden = true; $('dashboard').hidden = false;
+  const config = await apiRequest('/api/auth/config').catch(() => null);
+  if (generation !== session) return;
+  $('testOtpPanel').hidden = !(config?.appEnv === 'staging' && config.smsProvider === 'staging_owner');
+  void uses.load();
+  await loadGrants(0);
+}
 $('loginForm').addEventListener('submit', (event) => {
   event.preventDefault();
-  if (loginButton) return;
+  if (page.telegram || loginButton) return;
   const key = $('adminKey').value.trim();
   if (adminKey) logout();
   const generation = ++session;
   loginButton = event.submitter ?? $('loginForm').querySelector('button[type="submit"]');
   action(loginButton, async () => {
     adminKey = key; $('adminKey').value = '';
-    try { await loadSales(); } catch (error) { if (generation === session) adminKey = ''; throw error; }
-    if (generation !== session) return;
-    $('loginPanel').hidden = true; $('dashboard').hidden = false;
-    const config = await apiRequest('/api/auth/config').catch(() => null);
-    if (generation !== session) return;
-    $('testOtpPanel').hidden = !(config?.appEnv === 'staging' && config.smsProvider === 'staging_owner');
-    void uses.load();
-    await loadGrants(0);
+    try { await openDashboard(generation); } catch (error) { if (generation === session) adminKey = ''; throw error; }
   }, () => { if (generation === session) endLogin(); });
 });
 $('createForm').addEventListener('submit', (event) => {
@@ -186,7 +245,7 @@ $('refreshBtn').addEventListener('click', ({ currentTarget: control }) => {
     if (generation === session && selected) await loadDetails(selected, offset);
   }, () => { if (generation === session) control.disabled = false; });
 });
-$('logoutBtn').addEventListener('click', logout);
+$('logoutBtn').addEventListener('click', () => { page.end('已退出。'); logout(); });
 $('closeDetailsBtn').addEventListener('click', () => { detailRequest++; selected = null; $('detailsPanel').hidden = true; });
 // Paging manages disabled states itself; prevent overlapping loads with both controls.
 for (const [id, delta] of [['previousBtn', -limit], ['nextBtn', limit]]) {
@@ -279,7 +338,7 @@ const reversalErrors = {
 };
 $('reversalForm').addEventListener('submit', async event => {
   event.preventDefault();
-  if (!adminKey || !reversal || reversal.pending) return;
+  if ((!adminKey && !adminToken) || !reversal || reversal.pending) return;
   const current = reversal, { grant } = current;
   const body = current.body ?? {
     reason: reversalField($('reversalReason').value, 200),
@@ -289,7 +348,8 @@ $('reversalForm').addEventListener('submit', async event => {
     $('reversalStatus').textContent = adminErrorText({ code: 'INVALID_GRANT_REVERSAL' });
     return;
   }
-  if (!confirm(`确认冲正单号 ${grant.saleReference}？\n会员：${grant.memberCode} / ${grant.maskedPhone}\n原因：${body.reason}\n冲正后不可撤销。`)) return;
+  const prompt = `确认冲正单号 ${grant.saleReference}？\n会员：${grant.memberCode} / ${grant.maskedPhone}\n原因：${body.reason}\n冲正后不可撤销。`;
+  if (!(page.telegram ? await page.ask(prompt) : confirm(prompt)) || current !== reversal || current.pending) return;
   // Preserve the exact request across list changes and uncertain outcomes.
   current.body = body;
   current.pending = true;
@@ -299,8 +359,8 @@ $('reversalForm').addEventListener('submit', async event => {
   updateReversalControls();
   let data, failure;
   try {
-    data = await apiRequest(`/api/admin/ticket-grants/${encodeURIComponent(grant.id)}/reverse`, {
-      method: 'POST', headers: { 'X-Admin-Key': adminKey }, body,
+    data = await adminApi(`/api/admin/ticket-grants/${encodeURIComponent(grant.id)}/reverse`, {
+      method: 'POST', body,
     });
   } catch (error) {
     const code = error?.code;
@@ -329,7 +389,7 @@ async function loadGrants(nextOffset = 0) {
   $('grantsSummary').textContent = '正在加载发券记录…'; $('allGrantRows').replaceChildren();
   try {
     const filter = $('grantFilter').value;
-    const data = await apiRequest(`/api/admin/ticket-grants?limit=${limit}&offset=${nextOffset}${filter ? `&salesmanId=${encodeURIComponent(filter)}` : ''}`, { headers: { 'X-Admin-Key': adminKey } });
+    const data = await adminApi(`/api/admin/ticket-grants?limit=${limit}&offset=${nextOffset}${filter ? `&salesmanId=${encodeURIComponent(filter)}` : ''}`);
     if (generation !== session || sequence !== grantsSequence) return;
     for (const grant of data.grants) {
       const row = document.createElement('tr');
@@ -369,3 +429,9 @@ $('grantFilter').addEventListener('change', () => loadGrants(0));
 $('refreshGrantsBtn').addEventListener('click', () => loadGrants(0));
 $('grantPreviousBtn').addEventListener('click', () => loadGrants(Math.max(0, grantOffset - limit)));
 $('grantNextBtn').addEventListener('click', () => loadGrants(grantOffset + limit));
+
+void page.start(apiRequest, '/api/admin/telegram-login', data => {
+  adminToken = data.token;
+  $('salesmanLink').hidden = true;
+  return openDashboard(++session);
+}, logout);

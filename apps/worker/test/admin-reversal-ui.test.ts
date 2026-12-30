@@ -47,6 +47,7 @@ async function page(key:string = crypto.randomUUID(), route?:Handler) {
     post: (()=>Response.json(receipt)) as Handler,
   };
   runInNewContext(source, {
+    createStaffPage:()=>({start(){},end(){}}),
     document:{getElementById:get,createElement:element}, window:new EventTarget(), clearTimeout,
     setupPoolEditor:()=>()=>{}, receiptHistory:()=>({load(){},clear(){}}), formatClubTime:(n:number)=>'time-'+n,
     confirm:(message:string)=>{prompts.push(message);return state.confirm;},
